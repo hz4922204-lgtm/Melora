@@ -1,0 +1,9 @@
+# Tested with Python 3.12.8 on Windows 10 22H2 (Build 19045)
+PyQt6>=6.8
+numpy>=1.26
+Pillow>=10
+psutil>=5.9
+SoundCard>=0.4
+pywin32>=306
+winsdk>=1.0.0b10
+pywinauto>=0.6.9

@@ -1,0 +1,176 @@
+# Melora
+
+Windows 桌面音乐可视化工具。Melora 捕获系统正在播放的声音，读取 Windows 媒体会话中的歌曲信息，把音频变成 GPU 粒子环，并显示同步歌词和专辑封面配色。
+
+[English](README.md)
+
+![Melora 预览](docs/preview.png)
+
+## 当前版本状态
+
+**v1.0.0 · 2026-12-22 · 可用**
+
+- 平台：Windows 10 / 11 64 位；本机实测 Windows 10 22H2（Build 19045）。
+- 下载：[GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest)。
+- 本轮更新：暂停/恢复识别、拖动进度条后的歌词时钟重对齐、酷狗/酷我本地只读采样、封面竞速补充来源，以及一键重取歌词与封面（`R`）。
+- 已验证播放器：QQ 音乐 22.22、酷狗 20.1.71、酷我 9.6.0.0_W1；酷我验证了暂停/恢复、播放中拖动进度条和本地文件。
+- 登录后待验证：Spotify、Amazon Music、Apple Music 均已安装，但实际播放需要先登录对应账号。
+- 已知限制：酷我 9.6.0.0 在暂停时拖动进度条，PlayerCore 的新位置要等恢复播放才更新；酷狗最小化时 UIA 不暴露滑块，恢复窗口后重新校准；当前构建未做代码签名；Windows 11 尚未单独实测。
+
+完整变更见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 功能
+
+- OpenGL 粒子渲染（`--gl`），GPU 路径失败时自动回退 QPainter。
+- WASAPI loopback 捕获系统输出，不依赖麦克风。
+- Windows SMTC 读取标题、歌手、播放位置、时长和专辑图；SMTC 不可用时用播放器窗口标题兜底。
+- 音频驱动通道：鼓点、低频、人声、高频瞬态、钢琴/拨弦、声场宽度、频谱质心。
+- 歌词 HUD 逐行高亮；有 YRC、KRC 或 TTML 时间轴时按逐字时间推进。
+- 按完整标题、歌手、版本标记和时长严格匹配歌词与封面，结果缓存在本地。
+- 歌词来源：网易云、酷狗、酷我、QQ 音乐、LRCLIB、Spotify、Apple Music、Amazon Music。
+- 对媒体会话不完整的播放器做本地兜底：酷狗 UI Automation 只读进度条；酷我 PlayerCore 只读位置（版本限定）。本地采样会识别暂停/恢复和进度条跳转，并让歌词时钟在跳转后立即重新对齐。
+- 设置面板：通道增益、预设、输出设备、低功耗模式、歌词源开关、在线来源检测和令牌导入。
+
+## 运行环境
+
+- Windows 10 或 Windows 11，64 位。
+- 实际验证环境：Windows 10 22H2（Build 19045）、Python 3.12.8。Windows 11 未在这台机器上单独实测；程序只使用两套系统共有的 SMTC、WASAPI loopback 和 Qt 接口，并保留窗口标题回退与 QPainter 回退。
+- GPU 模式需要可用的 OpenGL 驱动。
+- 依赖见 `requirements.txt`。测试版本：PyQt6 6.11.0、numpy 2.5.3、Pillow 12.3.0、psutil 7.2.2、SoundCard 0.4.6、pywin32 312、winsdk 1.0.0b10、pywinauto 0.6.9。
+
+## 安装与启动
+
+### Windows 安装包 / 免安装版（不需要 Python）
+
+普通用户建议使用独立版本：
+
+- **安装包**：从 [GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest) 下载 `Melora-Setup.exe` 并双击。按当前用户安装到 `%LOCALAPPDATA%\Programs\Melora`，自动创建桌面和开始菜单快捷方式，注册 Windows“应用”里的卸载项，并启动 Melora。无需管理员权限，也无需安装 Python。
+- **免安装版**：下载独立版 zip，解压后直接运行 `Melora.exe`，不依赖系统里的 Python 或 pip。
+
+独立版使用 PyInstaller 构建，已经打包 CPython、PyQt6、numpy、winsdk、SoundCard 等依赖。当前没有代码签名，新系统首次运行可能出现 SmartScreen“未知发布者”提示。
+
+### 从源码运行
+
+```powershell
+py -m pip install -r requirements.txt
+python main.py --gl
+```
+
+也可以直接双击 **`启动.bat`**。
+
+如果出现 `ModuleNotFoundError: No module named 'PyQt6'`，说明脚本调用到的 `python` 没装依赖。可以直接使用上面的独立版；如果继续用源码，建议用 Python 3.12 安装：`py -3.12 -m pip install -r requirements.txt`。
+
+`启动.bat` 默认先运行 GPU 模式；如果 GPU 进程异常退出，会自动用普通模式（`python main.py`）再启动一次。需要直接启动普通模式时，执行 `python main.py`。
+
+首次启动会在桌面和程序目录生成 **Melora** 快捷方式。图标使用程序默认无封面时的深蓝三旋占位图（`assets/melora.ico`）。桌面快捷方式通过 `launch.vbs` 无控制台启动。
+
+## 语言
+
+Melora 根据系统界面语言自动选择：中文系统显示中文，其他系统显示英文。也可以覆盖设置：
+
+```powershell
+python main.py --gl --lang en
+$env:MELORA_LANG = "zh"; python main.py --gl
+```
+
+设置面板和 HUD 跟随检测到的语言；歌词内容仍由所选来源返回原文。
+
+## 操作
+
+| 操作 | 作用 |
+| --- | --- |
+| 顶栏 `SET`、`Ctrl+Alt+G`、托盘“设置” | 打开调音台与歌词源设置 |
+| 顶栏 `FULL` / `WIN` | 进入全屏 / 返回窗口 |
+| 顶栏 `LOCK`、`Ctrl+Alt+L` | 锁定或解除鼠标穿透 |
+| `Ctrl+Alt+Y`，窗口聚焦时按 `Y` | 获取并切换候选歌词版本 |
+| `+` / `-` | 歌词偏移 ±0.25 秒 |
+| `0` | 歌词偏移归零 |
+| `L` | 以当前句对齐歌词 |
+| `R` | 清除当前歌曲失败缓存，同时重新获取歌词**和封面** |
+| `Esc` | 退出全屏/解除锁定；窗口模式下关闭程序 |
+| `Ctrl+Alt+Q` | 退出 |
+| 托盘菜单 | 显示、解除锁定、设置、重新获取歌词/封面、退出全屏、退出 |
+
+锁定后全局热键仍然有效。顶栏和 HUD 在鼠标移动时出现，闲置后自动隐藏。
+
+## 歌词来源
+
+“歌词源”页签列出所有内置来源。打开该页签时会自动检测，也可点“检测已启用来源”手动重测。
+
+| 来源 | 时间轴 | 说明 |
+| --- | --- | --- |
+| 网易云音乐 | YRC；或按网易云歌曲 ID 查询 AMLL TTML | `MUSIC_U` 令牌可选 |
+| 酷狗音乐 | KRC 逐字 | 本地解密 KRC |
+| 酷我音乐 | LRC 逐行 | 搜索与歌词接口 |
+| QQ 音乐 | LRC；或按 QQ 歌曲 ID 查询 AMLL TTML | |
+| LRCLIB | LRC 逐行 | 国际曲库 |
+| Spotify | color-lyrics；或按 Spotify ID 查询 AMLL TTML | 自动尝试访客令牌；不可用时回退 LRCLIB |
+| Apple Music | iTunes 目录匹配 + AMLL TTML | 自动选择中文/日文/英文区域；失败回退 LRCLIB |
+| Amazon Music | LRCLIB 逐行 | 通过播放器元数据识别；Amazon 没有可直接使用的公开歌词 API，因此使用国际歌词回退 |
+
+匹配会校验完整标题、歌手、版本标记和时长；有逐字时间轴时优先逐字数据。普通 LRC 只有行时间，只能按行插值。
+
+第三方接口会随服务端、地区和网络状况变化；来源检测显示的是实际连接结果。
+
+### 封面与播放器信息
+
+当前歌曲的标题、歌手、进度和时长统一从 Windows 媒体会话（SMTC）读取，适用于所有提供 SMTC 会话的播放器；不提供 SMTC 的播放器使用窗口标题兜底。读取这些信息不需要各播放器的专用 SDK。SMTC 的播放状态会立即反映暂停/继续；酷狗可见窗口和酷我 PlayerCore 这类本地兜底会从位置变化里识别暂停、恢复和拖动跳转，并通过采样序号触发歌词时钟立即重对齐。酷我在暂停状态下拖动进度条时，PlayerCore 的旧位置要等恢复播放才更新，此时会在恢复后同步。
+
+封面单独处理：优先使用播放器通过 SMTC 提供的专辑图；没有时并行查询网易云、QQ 音乐、酷狗、酷我、iTunes 目录和 Deezer。酷狗取搜索结果的 `union_cover`，酷我用 `artistpicserver` 接口，全部在后台下载。切歌时会先立即显示生成的占位封面，真实封面到达后替换。
+
+本地读取细节、可选的 CDP 命令、接口地址和令牌格式见 [docs/API.md](docs/API.md)。
+
+本机端到端验证：QQ 音乐 22.22（SMTC 标题/歌手/位置/时长）、酷狗 20.1.71（SMTC 封面 + UIA 进度时间轴）、酷我 9.6.0.0_W1（窗口标题 + PlayerCore 位置，暂停/恢复、播放中拖动进度条和本地文件都验证过）。Spotify 1.3.14 与 Amazon Music 9.4 已安装，但仍停在登录页；Apple Music 1.1795.14597.0 已在 Windows 10 19045 安装并接受许可协议，但播放同样需要登录 Apple ID。Amazon Music 没有公开歌词 API，因此使用播放器元数据加 LRCLIB 回退。
+
+### 可选令牌
+
+不配置令牌也可以使用公开歌词搜索。
+
+- 网易云：`MUSIC_U`。在设置窗口导入/粘贴，放到 `main.py` 同目录的 `网易云API.txt`，或者设置 `MELORA_NETEASE_TOKEN`（仍兼容旧的 `SILKCONTOUR_NETEASE_TOKEN`）。
+- Spotify：访问令牌。在设置窗口导入/粘贴，放到 `main.py` 同目录的 `spotify_token.txt`，或者设置 `SPOTIFY_ACCESS_TOKEN`。
+
+`网易云API.txt` 和 `spotify_token.txt` 已列入 `.gitignore`，不要提交到仓库。
+
+## 本地数据
+
+以下内容由程序在本地生成，不包含在仓库中：
+
+- `lrc_cache/`：歌词与封面缓存。
+- `viz_config.json`：通道增益、音频设备、低功耗模式和歌词源选择。
+- `lyric_offsets.json`：每首歌的歌词偏移。
+
+删除 `viz_config.json` 可以重置设置。程序不包含遥测；只在获取歌词、封面和目录数据时联网。
+
+## 已知限制
+
+- 仅支持 Windows；音频捕获和媒体信息依赖 Windows 接口。
+- Spotify、Apple Music、Amazon Music 使用公开接口或第三方公开数据，并非这些平台的官方歌词客户端；部分歌曲只能回退 LRCLIB。
+- 所有已启用来源都未命中时，HUD 会提示未找到歌词；按 `R` 重试，按 `Y` 查看候选版本。
+- 没有逐字时间轴的数据只能逐行推进。
+- 第三方接口可能变化或受地区限制，无法保证任何网络环境下每首歌都有歌词。
+
+## 目录
+
+```
+main.py              窗口、SMTC/播放时钟、歌词 HUD、入口
+gl_viz.py            OpenGL 粒子渲染
+visualizer.py        QPainter 渲染回退
+audio.py             WASAPI loopback 与频谱分析
+netease.py           歌词/封面查询与匹配缓存
+smtc_state.py        SMTC 会话与专辑图读取
+palette.py           封面配色
+widgets.py           顶栏
+tuner.py             设置面板
+i18n.py              中英文界面选择
+layer_selfcheck.py   离线自检
+启动.bat              GPU 优先启动，失败后回退普通模式
+launch.vbs           快捷方式使用的无控制台启动脚本
+make_shortcut.vbs    创建 Melora 快捷方式
+assets/melora.ico     程序/快捷方式图标
+```
+
+## 许可
+
+MIT。见 [LICENSE](LICENSE)。
+
+Melora 与网易云音乐、QQ 音乐、酷狗音乐、酷我音乐、Spotify、Apple Music、Amazon Music 均无官方关联。

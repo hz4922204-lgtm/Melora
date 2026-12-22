@@ -1,0 +1,242 @@
+# Melora：播放器读取与歌词/封面接口说明
+
+本文记录 Melora 当前实际使用的读取链路、第三方接口，以及无法从播放器本身稳定获得数据时的替代办法。接口属于第三方服务，可能限流、改版、要求登录或按地区下架；请以实际返回为准。
+
+## 1. 一键重取
+
+当前歌曲已有歌词或封面后，仍可强制重新获取两者：
+
+- 在主窗口按 `R`。
+- 打开 `SET`，在“歌词源”页点击“重新获取当前歌词/封面”。
+- 托盘菜单选择“重新获取歌词/封面 (R)”。
+
+它会清除当前歌曲的歌词、封面和失败记忆缓存，然后并行请求歌词与封面。封面最多等待 15 秒；如果都没找到，会保留程序生成的占位封面。没有歌曲时按键会给出提示。
+
+`+` / `-` 调歌词偏移，`L` 以当前句重新对齐，`0` 清零偏移。
+
+诊断当前状态（不出窗口，采样 10 秒后写文件）：
+
+```powershell
+Melora.exe --probe current_state.json
+```
+
+JSON 包含 `smtc`（播放器会话、选择结果）以及 `local.kugou`、`local.kuwo`（UIA / PlayerCore 采样）。本地采样里的 `seek_seq` 是“跳转序号”：播放器进度发生正常播放无法解释的变化时递增，主程序据此立即重新对齐歌词时钟，不再等待两次轮询。调试独立版时不需要额外的控制台构建。
+
+## 2. 播放器读取链路
+
+| 播放器 | Windows SMTC | 补充读取 | 能得到的播放信息 | 说明 |
+| --- | --- | --- | --- | --- |
+| 网易云音乐 | 播放时提供 | 窗口标题兜底 | 标题、歌手、状态、位置、时长、封面 | 部分版本不发布封面，使用在线封面源 |
+| QQ 音乐 | 提供 | 窗口标题兜底 | 标题、歌手、状态、位置、时长、封面 | 在线曲目通常带封面；本地文件可能没有缩略图 |
+| 酷狗音乐 | 提供 | **UI Automation 进度条**；窗口标题兜底 | 标题、歌手、状态、封面；UIA 补充位置与时长 | 主窗口最小化时 UIA 不暴露滑块，此时从切歌时刻起用单调时钟推进；把窗口恢复后会自动重新对齐 |
+| 酷我音乐 | 9.6.0.0 未提供 | **窗口标题 + PlayerCore 内存只读** | 标题、歌手、位置、时长、播放/暂停 | 版本限定 `9.6.0.0_*`；只读取 `KwService.exe` 中 `PlayerCore.dll` 的已导出对象；不写入进程；暂停时拖动进度条的位置变化要等恢复播放后才写入 PlayerCore |
+| iTunes | 播放时通常提供 | 窗口标题兜底 | 标题、歌手、状态、位置、时长、封面 | 传统 iTunes 仍可作为 Apple Music 目录入口 |
+| Spotify | 播放时提供 | 窗口标题兜底 | 标题、歌手、状态、位置、时长、封面 | 需要登录并实际播放；歌词 API 需要访问令牌，失败时回退 LRCLIB |
+| Apple Music | 播放时提供 | 窗口标题兜底 | 标题、歌手、状态、位置、时长、封面 | Windows 版同样需要登录 Apple ID 后才能播放 |
+| Amazon Music | 播放时提供 | 窗口标题兜底 | 标题、歌手、状态、位置、时长、封面 | 官方没有公开歌词 API；使用 LRCLIB 回退 |
+
+SMTC 来自 `Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager`。它提供的 `title`、`artist`、`playback_status`、时间轴和 `thumbnail` 是首选来源；只有时间轴有效（有时长、有更新时间）时才用它校准歌词时钟。
+
+### 酷狗：UI Automation 进度条
+
+酷狗 20.1.x 的主窗口类名是 `kugou_ui`。窗口内有一个名字为“进度”的 `Slider` 控件，`RangeValue` 的范围和值都是 1/100 秒。Melora 在后台线程中取“最宽的可视 Slider”，因此不依赖界面语言。音量滑块只有约 20 像素宽，不会误选。
+
+如果主窗口最小化或被酷狗隐藏到托盘，Windows UI Automation 不再提供这个滑块；Melora 会继续用 SMTC 切歌时刻加单调时钟。暂停、切歌会重新同步；在最小化期间拖动进度条则无法立即知道新位置，恢复主窗口后会重新用滑块校准。主窗口可见时，拖动滑块产生的位置跳变会通过 `seek_seq` 立即传给主程序，播放中暂停则由 SMTC 的播放状态直接同步。
+
+### 酷我：窗口标题与 PlayerCore
+
+酷我 9.6.0.0 的窗口标题通常是：
+
+```text
+歌名-歌手-酷我音乐
+```
+
+部分窗口会写成 `-酷我音乐 歌名-歌手`，Melora 同时处理前后缀和没有空格的分隔符。
+
+9.6.0.0 的播放核心在 `KwService.exe` 加载的 `PlayerCore.dll` 中。`GetPlayerCore` 是导出函数，返回单例地址；单例的字段布局（该版本）为：
+
+```text
++0x084  MSVC std::string  rid  (在线曲目为 MUSIC_<digits>，本地文件为空)
++0x0a8  uint32           时长（秒）
++0x188  uint32           audio backend，原生 DirectSound 路径为 1
++0x2a0  int32            位置（毫秒）
+```
+
+Melora 使用 `OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ)` 和 `ReadProcessMemory` 只读采样，连续读两次排除切歌瞬间的撕裂数据。版本字符串必须包含 `9.6.0.0_`，否则直接停用。用位置变化判断播放/暂停：位置停止超过约 0.45 秒即判为暂停，连续两次按正常 1x 速度前进才判为恢复。暂停时歌词时钟冻结，并把当前绝对位置钉在读取值上。
+
+播放器进度源的位置变化若超出正常播放能解释的范围，就视为一次拖动/跳转：Melora 会在当前播放/暂停状态保持不变的前提下递增 `seek_seq`，主程序立即重新对齐；播放器完成跳转后约 1 秒再补一次最终校准，避免解码器在拖动后的短暂“漂移”被误判成恢复播放。酷我 9.6.0.0 在**暂停状态**下拖动时，PlayerCore 的内存位置通常要等恢复播放才更新，因此暂停拖动会在恢复播放时同步，暂停期间的画面仍停在旧位置。
+
+调用者和酷我若运行在不同权限级别，Windows 可能拒绝读取，此时自动退回窗口标题加本机时钟。
+
+### 酷我：可选的 CDP 调试接口
+
+如果需要绕过窗口标题，可用调试端口启动酷我：
+
+```powershell
+kwmusic.exe --remote-debugging-port=9224
+```
+
+`http://127.0.0.1:9224/json` 返回页面列表，WebSocket `Runtime.evaluate` 可执行：
+
+```js
+window.external.callkwmusic('GetPlayStatus')
+window.external.callkwmusic('GetNowplaySong')
+window.external.callkwmusic('GetVer')
+```
+
+`GetNowplaySong` 是 URL 编码的字符串，可解出 `rid`、`name`、`album`、`albumid`、`artist`。在 9.6.0.0 上 `GetPlayingProgress` 与 `GetSongPos` 返回空串，因此播放位置仍使用上面的 PlayerCore 读取。`rid` 可直接传给酷我封面接口。
+
+### 酷狗：可选的高精度 CDP 路径
+
+酷狗桌面版可以把 CEF 的播放信息通过 CDP 暴露出来，端口是 `12233`。普通命令行参数不会打开它；社区工具通过给 `libcef.dll` 打运行参数补丁来启用，需要管理员权限并会修改安装文件。Melora 默认不采用这条路径，只在文档中保留，常规使用 SMTC + UIA 即可。
+
+## 3. 歌词与封面接口
+
+### 网易云音乐
+
+```text
+搜索：GET https://music.163.com/api/cloudsearch/pc?s=<关键词>&type=1&limit=100
+歌词：GET https://music.163.com/api/song/lyric/v1?id=<songId>&lv=-1&yv=-1&tv=-1&rv=-1
+      GET https://music.163.com/api/song/lyric?id=<songId>&lv=1&kv=1&tv=-1
+封面：搜索结果的 al.picUrl；必要时 GET https://music.163.com/api/song/detail?ids=[<songId>]
+```
+
+`MUSIC_U` 令牌可选，登录后部分搜索和播放接口的成功率更高。Melora 会把 `Cookie: MUSIC_U=<token>` 加到请求里。
+
+### QQ 音乐
+
+```text
+搜索：GET https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key=<关键词>&format=json&inCharset=utf8&outCharset=utf-8&utf8=1
+详情：GET https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg?songmid=<mid>&format=json
+歌词：GET https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=<mid>&format=json&nobase64=1
+封面：https://y.gtimg.cn/music/photo_new/T002R500x500M000<albummid>.jpg
+```
+
+请求需要 `Referer: https://y.qq.com/`。
+
+### 酷狗音乐
+
+```text
+搜索：GET https://mobiles.kugou.com/api/v3/search/song?format=json&keyword=<关键词>&page=1&pagesize=12&showtype=1
+      GET https://songsearch.kugou.com/song_search_v2?keyword=<关键词>&page=1&pagesize=12&platform=WebFilter&tag=em&filter=2&iscorrection=1&privilege_filter=0
+歌词候选：GET https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration=<毫秒>&hash=<fileHash>
+歌词下载：GET https://lyrics.kugou.com/download?ver=1&client=pc&id=<id>&accesskey=<key>&charset=utf8&fmt=krc
+         把 fmt 改为 lrc 可拿普通 LRC
+封面：搜索结果 trans_param.union_cover，替换 {size} 为 480 或 240
+```
+
+KRC 是 zlib 压缩后逐字节异或的格式，Melora 在本地解密后解析逐字时间。手机版搜索偶尔比网页版更稳定。
+
+### 酷我音乐
+
+```text
+搜索：GET https://www.kuwo.cn/search/searchMusicBykeyWord?
+      vipver=1&client=kt&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&mobi=1&issubtitle=1&show_copyright_off=1&pn=0&rn=20&all=<关键词>
+歌词/详情：GET https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=<rid>
+封面：GET https://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=500&size=500&rid=<rid>
+      返回图片 URL 或 NO_PIC；备用字段是 songinfoandlrc 的 data.songinfo.pic
+```
+
+酷我图片 CDN 常见域名为 `img*.kwcdn.kuwo.cn`；部分证书与主机名不匹配，Melora 对这类图片保持服务端返回的 HTTP 协议。
+
+### LRCLIB
+
+```text
+搜索：GET https://lrclib.net/api/search?track_name=<歌名>&artist_name=<歌手>
+结果取 syncedLyrics；按标题、歌手、版本和时长打分。
+```
+
+当前代码没有把时长作为 LRCLIB 查询参数，只在返回的多条结果中比对 `duration`。
+
+### iTunes Search / Deezer / AMLL
+
+```text
+iTunes 搜索：GET https://itunes.apple.com/search?term=<歌名 歌手>&entity=song&limit=12
+iTunes 封面：结果 artworkUrl100，把尺寸替换为 640x640（Melora 使用 500x500 或 640x640 档）。
+Deezer 搜索：GET https://api.deezer.com/search?q=<歌名 歌手>&limit=12
+AMLL TTML：
+  https://api.amll.dev/v1/lyrics/get?ncmMusicId=<网易云ID>&format=ttml
+  https://api.amll.dev/v1/lyrics/get?qqMusicId=<QQ音乐ID>&format=ttml
+  https://api.amll.dev/v1/lyrics/get?spotifyId=<Spotify ID>&format=ttml
+  https://api.amll.dev/v1/lyrics/get?appleMusicId=<Apple Music ID>&format=ttml
+```
+
+AMLL 返回 TTML（含逐字/逐词时间）；Melora 用本地解析器转成行与逐字时间。
+
+### Spotify
+
+```text
+访客令牌：GET https://open.spotify.com/get_access_token?reason=transport&productType=web_player
+搜索：GET https://api.spotify.com/v1/search?q=<关键词>&type=track&limit=10&market=from_token
+歌词：GET https://spclient.wg.spotify.com/color-lyrics/v2/track/<trackId>?format=json&vocalRemoval=false&market=from_token
+请求头：Authorization: Bearer <access token>
+       Referer: https://open.spotify.com/
+       Origin: https://open.spotify.com
+       App-Platform: WebPlayer
+```
+
+`get_access_token` 在部分地区/时间返回 403。这时可在“设置 → 令牌”导入有效的 Spotify 访问令牌，或者设置环境变量 `SPOTIFY_ACCESS_TOKEN`。没有令牌或接口失败时，Melora 回退 LRCLIB。Spotify 的专辑封面随搜索结果中的 `album.images` 提供；当前歌词解析流程不单独下载该封面，仍由通用封面查找或 SMTC 缩略图提供。
+
+### Apple Music
+
+当前 Melora 不调用需要 Apple 开发者账号的接口。它使用：
+
+1. iTunes Search API 找曲目 ID、艺人、时长和封面；
+2. AMLL 用 Apple Music ID 取 TTML；
+3. 没有 TTML 时回退 LRCLIB；
+4. 主播放器若在播放，先使用 SMTC 的自带封面。
+
+Apple 的公开 MusicKit/Apple Music API 可以查询目录元数据并返回 `hasLyrics` 标志，但歌词正文接口并非公开稳定文档（常见实现使用 MusicKit/私有 amp-api 路径）。若要自行接入官方 MusicKit：
+
+```text
+1. 在 Apple Developer 账号创建 MusicKit Key（.p8、Key ID、Team ID）。
+2. 用 ES256 签发 developer token（JWT，iss=Team ID，kid=Key ID，sub=MusicKit）。
+3. 请求头 Authorization: Bearer <developer-token>；
+   访问用户资料时再带 Music-User-Token: <user-token>。
+4. 目录接口：GET https://api.music.apple.com/v1/catalog/<storefront>/search?types=songs&term=<关键词>
+   GET https://api.music.apple.com/v1/catalog/<storefront>/songs/<id>
+   hasLyrics 可判断是否有词；歌词正文需要 MusicKit 登录态/私有端点，不能当作公开稳定 API。
+```
+
+开发者令牌不应写进公开仓库。原生 Apple Music 客户端需要登录 Apple ID 后才会播放并发布 SMTC 会话；本机的 Apple Music 1.1795.14597.0 已安装，但退出/未登录时无法验证实际播放。
+
+### Amazon Music
+
+Amazon Music 没有面向开发者的公开歌词 API。Melora 只从播放器 SMTC 读取曲名、歌手、时间轴和缩略图；歌词使用 LRCLIB 回退。封面优先使用 SMTC 缩略图，否则使用通用封面源。Amazon Music 9.4.0.2386 已安装，但首次播放需要登录 Amazon 账号，因此在本机未做实际播放测试。
+
+## 4. 令牌保存位置
+
+配置文件/令牌位于程序所在目录（源码运行时为 `main.py` 所在目录；安装版为 `%LOCALAPPDATA%\Programs\Melora`）：
+
+```text
+网易云API.txt         NetEase MUSIC_U
+spotify_token.txt     Spotify access token
+lrc_cache\            歌词条目 JSON 与 covers\ 封面文件
+```
+
+对应的环境变量：`MELORA_NETEASE_TOKEN`、`SPOTIFY_ACCESS_TOKEN`。令牌文件不要提交到仓库或公开分享。设置窗口支持导入/粘贴。
+
+获取方式（在个人浏览器会话中操作，不要把令牌发给不可信的第三方）：
+
+- 网易云：登录音乐网页版，在开发者工具的应用/存储 → Cookies 中找到 `MUSIC_U`，复制值后粘贴到 Melora 设置。
+- Spotify：登录音乐网页版，在已登录页面的控制台请求 `get_access_token` 接口，或从请求头的 `Authorization: Bearer ...` 取出访问令牌，粘贴到 Melora 设置。
+- Apple Music：需要在 Apple Developer 后台建立 MusicKit Key，并用自己的账号签发 developer token；它是开发者凭据，不属于普通歌词源令牌。Melora 当前的公开接口回退不需要它。
+- Amazon Music：没有公开的歌词/目录令牌入口，使用播放器 SMTC 元数据与 LRCLIB 回退。
+
+## 5. 已验证范围
+
+本机 Windows 10 22H2（10.0.19045）上的验证结果：
+
+| 播放器 | 版本 | 结果 |
+| --- | --- | --- |
+| QQ 音乐 | 22.22 | SMTC 标题/歌手/状态/位置/时长正常；本地文件无 SMTC 缩略图，在线封面查询可补 |
+| 酷狗音乐 | 20.1.71.28046 | SMTC 标题/歌手/封面正常；UIA 滑块给出位置/时长；最小化时使用切歌时钟 |
+| 酷我音乐 | 9.6.0.0_W1 | 无 SMTC；窗口标题 + PlayerCore 位置/时长正常；本地文件与在线曲目都能推进；暂停/恢复、播放中拖动进度条均验证通过；暂停拖动会在恢复时应用跳转 |
+| Apple Music | 1.1795.14597.0 | 已在 Windows 10 19045 安装并接受 EULA；未登录 Apple ID，播放链路待登录后验证 |
+| iTunes | 12.13.9.1 | 已安装；此前版本验证过 SMTC 与 Apple 目录封面链路 |
+| Spotify | 1.3.14.3042 | 已安装，停在登录页；需要登录后验证 SMTC 实时播放 |
+| Amazon Music | 9.4.0.2386 | 已安装，但播放需要登录；歌词使用 LRCLIB |
+
+## 6. 实现参考
+
+酷我 PlayerCore 结构、版本门禁和 CDP 桥经验参考了 MIT 许可的 [VTB-LINK/Metabox-Nexus-PlayerCap](https://github.com/VTB-LINK/Metabox-Nexus-PlayerCap)。Melora 只移植了只读思路并用 Python 重新实现，没有打包该项目的 Go 二进制。
