@@ -130,11 +130,9 @@ $env:MELORA_LANG = "zh"; python main.py --gl
 - 网易云：`MUSIC_U`。在设置窗口导入/粘贴，放到 `main.py` 同目录的 `网易云API.txt`，或者设置 `MELORA_NETEASE_TOKEN`（仍兼容旧的 `SILKCONTOUR_NETEASE_TOKEN`）。
 - Spotify：访问令牌。在设置窗口导入/粘贴，放到 `main.py` 同目录的 `spotify_token.txt`，或者设置 `SPOTIFY_ACCESS_TOKEN`。
 
-`网易云API.txt` 和 `spotify_token.txt` 已列入 `.gitignore`，不要提交到仓库。
-
 ## 本地数据
 
-以下内容由程序在本地生成，不包含在仓库中：
+程序会在这些位置保存本地文件：
 
 - `lrc_cache/`：歌词与封面缓存。
 - `viz_config.json`：通道增益、音频设备、低功耗模式和歌词源选择。

@@ -130,11 +130,9 @@ Tokens are not required for public lookup.
 - NetEase: `MUSIC_U`. Paste/import it in Settings, place it in `网易云API.txt` next to `main.py`, or set `MELORA_NETEASE_TOKEN` (the older `SILKCONTOUR_NETEASE_TOKEN` is still read).
 - Spotify: access token. Paste/import it in Settings, place it in `spotify_token.txt` next to `main.py`, or set `SPOTIFY_ACCESS_TOKEN`.
 
-Both token files are covered by `.gitignore`. Do not commit them.
-
 ## Local data
 
-Melora writes these locally and does not include them in the repository:
+Melora stores these local files:
 
 - `lrc_cache/` — lyric and cover cache.
 - `viz_config.json` — gains, audio device, low-power mode and lyric-source selection.

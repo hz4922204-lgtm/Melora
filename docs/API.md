@@ -198,11 +198,11 @@ Apple 的公开 MusicKit/Apple Music API 可以查询目录元数据并返回 `h
    hasLyrics 可判断是否有词；歌词正文需要 MusicKit 登录态/私有端点，不能当作公开稳定 API。
 ```
 
-开发者令牌不应写进公开仓库。原生 Apple Music 客户端需要登录 Apple ID 后才会播放并发布 SMTC 会话；本机的 Apple Music 1.1795.14597.0 已安装，但退出/未登录时无法验证实际播放。
+原生 Apple Music 客户端需要登录 Apple ID 后才会播放并发布 SMTC 会话；我已经安装了 Apple Music 1.1795.14597.0，但还没有登录 Apple ID，所以目前没有它的播放数据。
 
 ### Amazon Music
 
-Amazon Music 没有面向开发者的公开歌词 API。Melora 只从播放器 SMTC 读取曲名、歌手、时间轴和缩略图；歌词使用 LRCLIB 回退。封面优先使用 SMTC 缩略图，否则使用通用封面源。Amazon Music 9.4.0.2386 已安装，但首次播放需要登录 Amazon 账号，因此在本机未做实际播放测试。
+Amazon Music 没有面向开发者的公开歌词 API。Melora 只从播放器 SMTC 读取曲名、歌手、时间轴和缩略图；歌词使用 LRCLIB 回退。封面优先使用 SMTC 缩略图，否则使用通用封面源。我已经安装了 Amazon Music 9.4.0.2386，但实际播放需要登录 Amazon 账号，所以我目前没有它的播放数据。
 
 ## 4. 令牌保存位置
 
@@ -214,9 +214,9 @@ spotify_token.txt     Spotify access token
 lrc_cache\            歌词条目 JSON 与 covers\ 封面文件
 ```
 
-对应的环境变量：`MELORA_NETEASE_TOKEN`、`SPOTIFY_ACCESS_TOKEN`。令牌文件不要提交到仓库或公开分享。设置窗口支持导入/粘贴。
+对应的环境变量：`MELORA_NETEASE_TOKEN`、`SPOTIFY_ACCESS_TOKEN`。设置窗口支持导入/粘贴。
 
-获取方式（在个人浏览器会话中操作，不要把令牌发给不可信的第三方）：
+获取方式：
 
 - 网易云：登录音乐网页版，在开发者工具的应用/存储 → Cookies 中找到 `MUSIC_U`，复制值后粘贴到 Melora 设置。
 - Spotify：登录音乐网页版，在已登录页面的控制台请求 `get_access_token` 接口，或从请求头的 `Authorization: Bearer ...` 取出访问令牌，粘贴到 Melora 设置。
