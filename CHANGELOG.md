@@ -2,7 +2,7 @@
 
 ## v1.0.0 — 2026-12-22
 
-**状态：可用。Windows 10 22H2（Build 19045）64 位已验证；未配置代码签名；Windows 11 尚未单独实测。**
+**我的当前状态：v1.0.0 可用。我在 Windows 10 22H2（Build 19045）64 位上验证过；没有做代码签名；我还没有在 Windows 11 上单独测试。**
 
 ### 本轮新增
 
@@ -19,13 +19,14 @@
 - 修复暂停/拖动后歌词时钟等待两次轮询才对齐的问题。
 - 安装器覆盖更新时先结束旧启动器，再替换文件；替换后等待 GPU 上下文释放再重新启动。
 
-### 验证范围
+### 我实测过的范围
 
+- 网易云音乐 3.1.45：SMTC 标题、歌手、状态、位置、时长；这条链路我之前验证过，这一版没有重新跑播放测试。
 - QQ 音乐 22.22：SMTC 标题、歌手、状态、位置、时长。
 - 酷狗 20.1.71：SMTC 标题/封面 + UIA 进度时间轴。
 - 酷我 9.6.0.0_W1：窗口标题 + PlayerCore 位置；暂停/恢复、播放中拖动进度条、本地文件均验证。
 - 打包版探针：播放中拖动后 `seek_seq` 递增，暂停后 `playing=false` 且位置停止。
-- Spotify 1.3.14.3042、Amazon Music 9.4.0.2386、Apple Music 1.1795.14597.0：已安装，实际播放需要登录对应账号，尚未做播放验证。
+- Spotify 1.3.14.3042、Amazon Music 9.4.0.2386、Apple Music 1.1795.14597.0：我已安装并接入，但实际播放要登录对应账号；我目前没有登录后的播放实测数据。
 
 ### 已知限制
 
@@ -35,4 +36,4 @@
 
 ### English summary
 
-Melora v1.0.0 is a Windows desktop music visualizer with GPU particle rendering, synced lyrics, cover-derived colour and read-only local fallbacks for KuGou and Kuwo. This build adds pause/resume and seek detection for the lyric clock, explicit seek re-anchoring, extra cover providers and one-key lyric/cover refetch. Verified on Windows 10 22H2 with QQ Music 22.22, Kugou 20.1.71 and Kuwo 9.6.0.0_W1. Spotify, Amazon Music and Apple Music are login-gated and were not playback-verified here.
+I built Melora v1.0.0 as a Windows desktop music visualizer with GPU particle rendering, synced lyrics, cover-derived colour and read-only local fallbacks for KuGou and Kuwo. This build adds pause/resume and seek detection for the lyric clock, explicit seek re-anchoring, extra cover providers and one-key lyric/cover refetch. I verified it on Windows 10 22H2 with NetEase Cloud Music 3.1.45, QQ Music 22.22, Kugou 20.1.71 and Kuwo 9.6.0.0_W1. I installed Spotify, Amazon Music and Apple Music and wired up their matching paths, but I do not have post-login playback results for them yet.

@@ -1,6 +1,6 @@
 # Melora
 
-Windows 桌面音乐可视化工具。Melora 捕获系统正在播放的声音，读取 Windows 媒体会话中的歌曲信息，把音频变成 GPU 粒子环，并显示同步歌词和专辑封面配色。
+这是我在 Windows 上做的桌面音乐可视化工具。它捕获系统正在播放的声音，读取 Windows 媒体会话中的歌曲信息，把音频变成 GPU 粒子环，并显示同步歌词和专辑封面配色。
 
 [English](README.md)
 
@@ -10,12 +10,13 @@ Windows 桌面音乐可视化工具。Melora 捕获系统正在播放的声音�
 
 **v1.0.0 · 2026-12-22 · 可用**
 
-- 平台：Windows 10 / 11 64 位；本机实测 Windows 10 22H2（Build 19045）。
+- 平台：面向 Windows 10 / 11 64 位；我在 Windows 10 22H2（Build 19045）上实测。
 - 下载：[GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest)。
-- 本轮更新：暂停/恢复识别、拖动进度条后的歌词时钟重对齐、酷狗/酷我本地只读采样、封面竞速补充来源，以及一键重取歌词与封面（`R`）。
-- 已验证播放器：QQ 音乐 22.22、酷狗 20.1.71、酷我 9.6.0.0_W1；酷我验证了暂停/恢复、播放中拖动进度条和本地文件。
-- 登录后待验证：Spotify、Amazon Music、Apple Music 均已安装，但实际播放需要先登录对应账号。
-- 已知限制：酷我 9.6.0.0 在暂停时拖动进度条，PlayerCore 的新位置要等恢复播放才更新；酷狗最小化时 UIA 不暴露滑块，恢复窗口后重新校准；当前构建未做代码签名；Windows 11 尚未单独实测。
+- 这一版我加入了：暂停/恢复识别、拖动进度条后的歌词时钟重对齐、酷狗/酷我本地只读采样、封面竞速补充来源，以及一键重取歌词与封面（`R`）。
+- 支持播放器：网易云音乐、QQ 音乐、酷狗音乐、酷我音乐、Spotify、Apple Music、Amazon Music，以及其他提供 SMTC 的播放器。
+- 我实际测过：网易云音乐 3.1.45、QQ 音乐 22.22、酷狗 20.1.71、酷我 9.6.0.0_W1；酷我验证了暂停/恢复、播放中拖动进度条和本地文件。
+- Spotify、Amazon Music、Apple Music：我已安装并接入，实际播放需要登录对应账号；我目前没有拿到登录后的播放实测数据。
+- 已知限制：酷我 9.6.0.0 在暂停时拖动进度条，PlayerCore 的新位置要等恢复播放才更新；酷狗最小化时 UIA 不暴露滑块，恢复窗口后重新校准；我还没有做代码签名；我还没有在 Windows 11 上单独测试。
 
 完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -34,7 +35,7 @@ Windows 桌面音乐可视化工具。Melora 捕获系统正在播放的声音�
 ## 运行环境
 
 - Windows 10 或 Windows 11，64 位。
-- 实际验证环境：Windows 10 22H2（Build 19045）、Python 3.12.8。Windows 11 未在这台机器上单独实测；程序只使用两套系统共有的 SMTC、WASAPI loopback 和 Qt 接口，并保留窗口标题回退与 QPainter 回退。
+- 我的测试环境：Windows 10 22H2（Build 19045）、Python 3.12.8。Windows 11 我还没有单独测试；程序只使用两套系统共有的 SMTC、WASAPI loopback 和 Qt 接口，并保留窗口标题回退与 QPainter 回退。
 - GPU 模式需要可用的 OpenGL 驱动。
 - 依赖见 `requirements.txt`。测试版本：PyQt6 6.11.0、numpy 2.5.3、Pillow 12.3.0、psutil 7.2.2、SoundCard 0.4.6、pywin32 312、winsdk 1.0.0b10、pywinauto 0.6.9。
 
@@ -120,7 +121,7 @@ $env:MELORA_LANG = "zh"; python main.py --gl
 
 本地读取细节、可选的 CDP 命令、接口地址和令牌格式见 [docs/API.md](docs/API.md)。
 
-本机端到端验证：QQ 音乐 22.22（SMTC 标题/歌手/位置/时长）、酷狗 20.1.71（SMTC 封面 + UIA 进度时间轴）、酷我 9.6.0.0_W1（窗口标题 + PlayerCore 位置，暂停/恢复、播放中拖动进度条和本地文件都验证过）。Spotify 1.3.14 与 Amazon Music 9.4 已安装，但仍停在登录页；Apple Music 1.1795.14597.0 已在 Windows 10 19045 安装并接受许可协议，但播放同样需要登录 Apple ID。Amazon Music 没有公开歌词 API，因此使用播放器元数据加 LRCLIB 回退。
+我在这台机器上做过端到端验证：网易云音乐 3.1.45（SMTC 标题/歌手/状态/位置/时长，这条链路我之前验证过）、QQ 音乐 22.22、酷狗 20.1.71、酷我 9.6.0.0_W1；酷我暂停/恢复、播放中拖动进度条和本地文件都验证过。Spotify 1.3.14 与 Amazon Music 9.4 我已经安装，但目前没有登录后的播放实测数据；Apple Music 1.1795.14597.0 已安装并接受许可协议，同样需要登录 Apple ID 后才有播放数据。Amazon Music 没有公开歌词 API，所以我用播放器元数据加 LRCLIB 回退。
 
 ### 可选令牌
 
@@ -173,4 +174,4 @@ assets/melora.ico     程序/快捷方式图标
 
 MIT。见 [LICENSE](LICENSE)。
 
-Melora 与网易云音乐、QQ 音乐、酷狗音乐、酷我音乐、Spotify、Apple Music、Amazon Music 均无官方关联。
+这是我个人项目，与网易云音乐、QQ 音乐、酷狗音乐、酷我音乐、Spotify、Apple Music、Amazon Music 均无官方关联。

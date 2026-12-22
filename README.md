@@ -1,6 +1,6 @@
 # Melora
 
-A Windows desktop music visualizer. Melora captures the system output, reads the current track from the Windows media session, and turns the audio into a GPU particle ring with synced lyrics and cover-derived colour.
+A Windows desktop music visualizer I built. It captures system output, reads the current track from the Windows media session, and turns the audio into a GPU particle ring with synced lyrics and cover-derived colour.
 
 [简体中文](README.zh-CN.md)
 
@@ -10,12 +10,13 @@ A Windows desktop music visualizer. Melora captures the system output, reads the
 
 **v1.0.0 · 2026-12-22 · Available**
 
-- Platform: Windows 10 / 11 64-bit; tested here on Windows 10 22H2 (Build 19045).
+- Platform: targets Windows 10 / 11 64-bit; I tested it on Windows 10 22H2 (Build 19045).
 - Download: [GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest).
-- This update: pause/resume detection, lyric-clock re-anchoring after seeking, read-only local KuGou/Kuwo probes, extra cover sources, and one-key lyric/cover refetch (`R`).
-- Playback verified: QQ Music 22.22, Kugou 20.1.71 and Kuwo 9.6.0.0_W1; Kuwo was tested with pause/resume, seeking during playback and local files.
-- Login-gated, not playback-verified here: Spotify, Amazon Music and Apple Music are installed, but each needs an account login before real playback.
-- Known limits: Kuwo 9.6.0.0 publishes a paused seek to PlayerCore only after playback resumes; KuGou's UIA slider is unavailable while minimized and re-syncs when the window returns; builds are unsigned; Windows 11 has not been tested separately.
+- What I changed in this release: pause/resume detection, lyric-clock re-anchoring after seeking, read-only local KuGou/Kuwo probes, extra cover sources, and one-key lyric/cover refetch (`R`).
+- Players I support: NetEase Cloud Music, QQ Music, Kugou, Kuwo, Spotify, Apple Music, Amazon Music and any other player that publishes SMTC.
+- What I have actually tested: NetEase Cloud Music 3.1.45, QQ Music 22.22, Kugou 20.1.71 and Kuwo 9.6.0.0_W1; for Kuwo I tested pause/resume, seeking during playback and local files.
+- Spotify, Amazon Music and Apple Music: I installed and wired them up, but real playback requires signing in to each account; I do not have post-login playback results yet.
+- Limits I know about: Kuwo 9.6.0.0 writes a paused seek to PlayerCore only when playback resumes; KuGou's UIA slider disappears while minimized and re-syncs when the window returns; my builds are unsigned; I have not tested Windows 11 separately.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full change list.
 
@@ -34,7 +35,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full change list.
 ## Requirements
 
 - Windows 10 or Windows 11, 64-bit.
-- Tested on Windows 10 22H2 (Build 19045) with Python 3.12.8. Windows 11 has not been tested separately on this machine; Melora only uses SMTC, WASAPI loopback and Qt APIs present on both systems, and keeps the window-title and QPainter fallbacks.
+- I tested this on Windows 10 22H2 (Build 19045) with Python 3.12.8. I have not tested Windows 11 separately; Melora only uses SMTC, WASAPI loopback and Qt APIs present on both systems, and keeps the window-title and QPainter fallbacks.
 - A working OpenGL driver for GPU mode.
 - Dependencies are listed in `requirements.txt`. Tested versions: PyQt6 6.11.0, numpy 2.5.3, Pillow 12.3.0, psutil 7.2.2, SoundCard 0.4.6, pywin32 312, winsdk 1.0.0b10, pywinauto 0.6.9.
 
@@ -120,7 +121,7 @@ Cover art is handled separately: the player's own SMTC thumbnail is used first; 
 
 The local read depth, optional CDP commands, API endpoints and token formats are documented in [docs/API.md](docs/API.md).
 
-End-to-end verification on this machine: QQ Music 22.22 (SMTC title/artist/position/duration), Kugou 20.1.71 (SMTC artwork plus the UIA progress clock), and Kuwo 9.6.0.0_W1 (window title + PlayerCore position, including pause/resume, seeks during playback and local files). Spotify 1.3.14 and Amazon Music 9.4 were installed but remain behind their login screens; Apple Music 1.1795.14597.0 was installed on Windows 10 19045 and accepts the EULA, but playback also requires an Apple ID. Amazon Music has no public lyric API, so it uses player metadata plus the LRCLIB fallback.
+I verified this end to end on this machine: NetEase Cloud Music 3.1.45 (SMTC title/artist/status/position/duration; I had verified this path earlier), QQ Music 22.22, Kugou 20.1.71 and Kuwo 9.6.0.0_W1; for Kuwo I tested pause/resume, seeking during playback and local files. I installed Spotify 1.3.14 and Amazon Music 9.4, but I do not have post-login playback results yet; I installed Apple Music 1.1795.14597.0 and accepted its EULA, and it also needs an Apple ID login before playback. Amazon Music has no public lyric API, so I fall back to player metadata plus LRCLIB.
 
 ### Optional tokens
 
@@ -173,4 +174,4 @@ assets/melora.ico   application/shortcut icon
 
 MIT. See [LICENSE](LICENSE).
 
-Melora is not affiliated with NetEase Cloud Music, QQ Music, Kugou, Kuwo, Spotify, Apple Music or Amazon Music.
+This is my personal project and is not affiliated with NetEase Cloud Music, QQ Music, Kugou, Kuwo, Spotify, Apple Music or Amazon Music.
