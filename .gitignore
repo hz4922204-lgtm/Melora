@@ -1,0 +1,30 @@
+# Local secrets and optional tokens
+网易云API.txt
+spotify_token.txt
+.env
+.env.*
+*.env
+Melora.lnk
+Silk Contour.lnk
+
+# Local user state
+viz_config.json
+lyric_offsets.json
+*.log
+
+# Runtime caches
+__pycache__/
+*.py[cod]
+lrc_cache/
+
+# Local backups, scratch files, build output
+backup_*/
+.mimosa/
+build/
+dist/
+*.zip
+*.tmp
+*.exe
+*.lnk
+.venv/
+venv/
