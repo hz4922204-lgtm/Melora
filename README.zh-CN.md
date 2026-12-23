@@ -6,6 +6,8 @@
 
 ![Melora 演示](docs/demo.gif)
 
+[演示视频（1080p）](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.1/Melora-demo-1080p.mp4) · [竖屏 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.1/Melora-demo-vertical-1080x1920.mp4)。视频使用原创合成演示音轨《星尘引力》和原创封面。
+
 ## 当前版本状态
 
 **v1.0.1 · 2026-12-23 · 可用**

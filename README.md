@@ -6,6 +6,8 @@ A Windows desktop music visualizer I built. It captures system output, reads the
 
 ![Melora demo](docs/demo.gif)
 
+[Demo video (1080p)](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.1/Melora-demo-1080p.mp4) · [Vertical 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.1/Melora-demo-vertical-1080x1920.mp4). The demo uses an original synthetic track and original cover artwork.
+
 ## Current status
 
 **v1.0.1 · 2026-12-23 · Available**
