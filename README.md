@@ -4,15 +4,15 @@ A Windows desktop music visualizer I built. It captures system output, reads the
 
 [简体中文](README.zh-CN.md)
 
-![Melora preview](docs/preview.png)
+![Melora demo](docs/demo.gif)
 
 ## Current status
 
-**v1.0.0 · 2026-12-22 · Available**
+**v1.0.1 · 2026-12-23 · Available**
 
 - Platform: targets Windows 10 / 11 64-bit; I tested it on Windows 10 22H2 (Build 19045).
 - Download: [GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest).
-- What I changed in this release: pause/resume detection, lyric-clock re-anchoring after seeking, read-only local KuGou/Kuwo probes, extra cover sources, and one-key lyric/cover refetch (`R`).
+- What I changed in this release: OpenGL galaxy rendering is now the only visualizer; I removed the CPU/QPainter fallback, launchers stay on GPU, and the installer now uses Inno Setup 6.7.4.
 - Players I support: NetEase Cloud Music, QQ Music, Kugou, Kuwo, Spotify, Apple Music, Amazon Music and any other player that publishes SMTC.
 - What I have actually tested: NetEase Cloud Music 3.1.45, QQ Music 22.22, Kugou 20.1.71 and Kuwo 9.6.0.0_W1; for Kuwo I tested pause/resume, seeking during playback and local files.
 - Spotify, Amazon Music and Apple Music: I installed and wired them up, but real playback requires signing in to each account; I do not have post-login playback results yet.
@@ -49,6 +49,8 @@ End users should use the standalone build:
 - **Portable:** download the standalone zip, extract it and run `Melora.exe`. Python and pip are not required.
 
 The standalone executables are built with PyInstaller and bundle CPython, PyQt6, numpy, winsdk, SoundCard and the other dependencies. They are unsigned, so Windows SmartScreen may show an "unknown publisher" prompt on a new machine.
+
+The installer is built with Inno Setup 6.7.4. Installing closes a running Melora first. Upgrades keep `lrc_cache/`, `viz_config.json`, `lyric_offsets.json` and token files. Uninstall offers to remove this local data too.
 
 ### From source
 
@@ -163,6 +165,7 @@ i18n.py             Chinese/English UI selection
 layer_selfcheck.py  offline synthetic checks
 启动.bat             source launcher for the OpenGL galaxy
 launch.vbs          console-free launcher used by shortcuts
+installer/          Inno Setup installer script and build script
 assets/melora.ico   application/shortcut icon
 ```
 

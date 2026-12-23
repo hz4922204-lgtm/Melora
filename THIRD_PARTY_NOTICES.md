@@ -31,3 +31,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Inno Setup
+
+The Windows installer is compiled with Inno Setup 6.7.4.
+
+Copyright (C) 1997-2026 Jordan Russell. Portions Copyright (C) 2000-2026
+Martijn Laan. Inno Setup is distributed under its own license:
+https://jrsoftware.org/isinfo.php

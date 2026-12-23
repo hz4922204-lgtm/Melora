@@ -4,15 +4,15 @@
 
 [English](README.md)
 
-![Melora 预览](docs/preview.png)
+![Melora 演示](docs/demo.gif)
 
 ## 当前版本状态
 
-**v1.0.0 · 2026-12-22 · 可用**
+**v1.0.1 · 2026-12-23 · 可用**
 
 - 平台：面向 Windows 10 / 11 64 位；我在 Windows 10 22H2（Build 19045）上实测。
 - 下载：[GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest)。
-- 这一版我加入了：暂停/恢复识别、拖动进度条后的歌词时钟重对齐、酷狗/酷我本地只读采样、封面竞速补充来源，以及一键重取歌词与封面（`R`）。
+- 这一版我把 OpenGL 星河画面设为唯一的可视化，移除了 CPU/QPainter 回退；启动器只走 GPU；安装器换成 Inno Setup 6.7.4。
 - 支持播放器：网易云音乐、QQ 音乐、酷狗音乐、酷我音乐、Spotify、Apple Music、Amazon Music，以及其他提供 SMTC 的播放器。
 - 我实际测过：网易云音乐 3.1.45、QQ 音乐 22.22、酷狗 20.1.71、酷我 9.6.0.0_W1；酷我验证了暂停/恢复、播放中拖动进度条和本地文件。
 - Spotify、Amazon Music、Apple Music：我已安装并接入，实际播放需要登录对应账号；我目前没有拿到登录后的播放实测数据。
@@ -49,6 +49,8 @@
 - **免安装版**：下载独立版 zip，解压后直接运行 `Melora.exe`，不依赖系统里的 Python 或 pip。
 
 独立版使用 PyInstaller 构建，已经打包 CPython、PyQt6、numpy、winsdk、SoundCard 等依赖。当前没有代码签名，新系统首次运行可能出现 SmartScreen“未知发布者”提示。
+
+安装器使用 Inno Setup 6.7.4。安装会关闭正在运行的 Melora；升级会保留 `lrc_cache/`、`viz_config.json`、`lyric_offsets.json` 和令牌文件。卸载时可以选择同时删除这些本地数据。
 
 ### 从源码运行
 
@@ -163,6 +165,7 @@ i18n.py              中英文界面选择
 layer_selfcheck.py   离线自检
 启动.bat              从源码启动 OpenGL 星河画面
 launch.vbs           快捷方式使用的无控制台启动脚本
+installer/            Inno Setup 安装器脚本与构建脚本
 assets/melora.ico     程序/快捷方式图标
 ```
 

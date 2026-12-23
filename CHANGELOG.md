@@ -1,16 +1,19 @@
 # 更新记录
 
-## 未发布 — 2026-12-23
+## v1.0.1 — 2026-12-23
+
+**我的当前状态：v1.0.1 可用。我在 Windows 10 22H2（Build 19045）64 位上验证过；没有做代码签名；我还没有在 Windows 11 上单独测试。**
 
 ### 本轮修改
 
 - 我移除了旧版 CPU/QPainter 画面；Melora 只保留 OpenGL 星河渲染。
 - 启动脚本和快捷方式不再自动切换到 CPU 模式；从源码启动不再创建或覆盖快捷方式。
 - 我删除了 `visualizer.py` 和 `make_shortcut.vbs`。
+- 安装器改用 Inno Setup 6.7.4：按当前用户安装、关闭占用进程、创建桌面/开始菜单快捷方式、写入 Windows 卸载项；升级保留本地数据，卸载时可选择删除本地数据。
 
 ### English summary
 
-I removed the old CPU/QPainter visualizer. Melora now uses the OpenGL galaxy renderer only. Launchers no longer fall back to the old view, and running from source no longer creates or overwrites shortcuts. I removed `visualizer.py` and `make_shortcut.vbs`.
+I released Melora v1.0.1 with the OpenGL galaxy as the only visualizer. I removed the CPU/QPainter fallback, `visualizer.py` and `make_shortcut.vbs`; launchers stay on GPU and source runs no longer create shortcuts. The installer now uses Inno Setup 6.7.4, installs per user, creates Desktop and Start Menu shortcuts, registers an uninstall entry, closes a running instance, preserves local data on upgrade and offers to remove it on uninstall.
 
 ## v1.0.0 — 2026-12-22
 
