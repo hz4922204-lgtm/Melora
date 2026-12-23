@@ -22,7 +22,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full change list.
 
 ## Features
 
-- GPU particle rendering with OpenGL (`--gl`), with an automatic QPainter fallback.
+- GPU particle rendering with OpenGL. This is Melora's only visualizer.
 - WASAPI loopback capture: it listens to what the machine is playing, not to a microphone.
 - Windows SMTC metadata: title, artist, playback position, duration and album art, with window-title fallback.
 - Audio-reactive channels: kick, bass, vocal, high transient, piano/pluck, stereo width, spectral centroid.
@@ -35,8 +35,8 @@ See [CHANGELOG.md](CHANGELOG.md) for the full change list.
 ## Requirements
 
 - Windows 10 or Windows 11, 64-bit.
-- I tested this on Windows 10 22H2 (Build 19045) with Python 3.12.8. I have not tested Windows 11 separately; Melora only uses SMTC, WASAPI loopback and Qt APIs present on both systems, and keeps the window-title and QPainter fallbacks.
-- A working OpenGL driver for GPU mode.
+- I tested this on Windows 10 22H2 (Build 19045) with Python 3.12.8. I have not tested Windows 11 separately; Melora only uses SMTC, WASAPI loopback and Qt APIs present on both systems, and keeps the window-title fallback.
+- A working OpenGL driver. Melora shows an error screen if OpenGL cannot start.
 - Dependencies are listed in `requirements.txt`. Tested versions: PyQt6 6.11.0, numpy 2.5.3, Pillow 12.3.0, psutil 7.2.2, SoundCard 0.4.6, pywin32 312, winsdk 1.0.0b10, pywinauto 0.6.9.
 
 ## Install and run
@@ -61,9 +61,9 @@ or double-click **`启动.bat`**.
 
 If you see `ModuleNotFoundError: No module named 'PyQt6'`, the `python` chosen by the script has no dependencies installed. Either use the standalone build, or install `requirements.txt` into that same interpreter, for example `py -3.12 -m pip install -r requirements.txt`. Python 3.12 is the tested source environment.
 
-`启动.bat` starts GPU mode first. If the GPU process exits with an error, it automatically starts once more in normal mode (`python main.py`). If you need to start without GPU directly, use `python main.py`.
+`启动.bat` starts the OpenGL galaxy directly (`python main.py --gl`).
 
-The first launch creates a **Melora** shortcut on the desktop and in the program folder. The icon is the app's deep-blue three-arm spiral placeholder cover (`assets/melora.ico`). The desktop shortcut uses `launch.vbs` so no console window is left visible.
+The installer creates the Desktop and Start Menu shortcuts. Running from source starts the app without creating or changing shortcuts.
 
 ## Language
 
@@ -153,7 +153,6 @@ Delete `viz_config.json` to reset settings. There is no telemetry; network acces
 ```
 main.py             window, SMTC/playback clock, lyric HUD, entry point
 gl_viz.py           OpenGL particle renderer
-visualizer.py       QPainter renderer fallback
 audio.py            WASAPI loopback and spectral analysis
 netease.py          lyric/cover lookup and matching cache
 smtc_state.py       SMTC session and album-art reader
@@ -162,9 +161,8 @@ widgets.py          top bar
 tuner.py            settings panel
 i18n.py             Chinese/English UI selection
 layer_selfcheck.py  offline synthetic checks
-启动.bat             GPU-first launcher with normal-mode fallback
+启动.bat             source launcher for the OpenGL galaxy
 launch.vbs          console-free launcher used by shortcuts
-make_shortcut.vbs   creates the Melora shortcuts
 assets/melora.ico   application/shortcut icon
 ```
 

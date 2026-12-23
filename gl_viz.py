@@ -1767,8 +1767,4 @@ class GLViz(QOpenGLWidget):
 
 
 def create_visualizer(parent=None):
-    try:
-        return GLViz(parent)
-    except Exception:
-        import visualizer
-        return visualizer.LatticeViz(parent)
+    return GLViz(parent)

@@ -1,5 +1,17 @@
 # 更新记录
 
+## 未发布 — 2026-12-23
+
+### 本轮修改
+
+- 我移除了旧版 CPU/QPainter 画面；Melora 只保留 OpenGL 星河渲染。
+- 启动脚本和快捷方式不再自动切换到 CPU 模式；从源码启动不再创建或覆盖快捷方式。
+- 我删除了 `visualizer.py` 和 `make_shortcut.vbs`。
+
+### English summary
+
+I removed the old CPU/QPainter visualizer. Melora now uses the OpenGL galaxy renderer only. Launchers no longer fall back to the old view, and running from source no longer creates or overwrites shortcuts. I removed `visualizer.py` and `make_shortcut.vbs`.
+
 ## v1.0.0 — 2026-12-22
 
 **我的当前状态：v1.0.0 可用。我在 Windows 10 22H2（Build 19045）64 位上验证过；没有做代码签名；我还没有在 Windows 11 上单独测试。**

@@ -5,7 +5,7 @@ datas = []
 binaries = []
 hiddenimports = [
     'soundcard.mediafoundation',
-    'main', 'audio', 'gl_viz', 'visualizer', 'netease', 'smtc_state',
+    'main', 'audio', 'gl_viz', 'netease', 'smtc_state',
     'palette', 'lattice', 'spectrum', 'widgets', 'tuner',
     'layer_selfcheck', 'i18n', 'player_local',
     'pywinauto', 'pywinauto.controls.uiawrapper',

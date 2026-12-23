@@ -68,14 +68,14 @@ class _FetchBridge(QObject):
 
 
 class _FallbackWidget(QWidget):
-    """Last-resort surface; keeps the app alive if both renderers fail."""
+    """Error surface shown when the OpenGL galaxy renderer cannot start."""
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(7, 10, 24))
         p.setPen(QColor(190, 200, 230))
         p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
-                   "Melora\nsystem audio visualizer")
+                   "Melora\nOpenGL required")
         p.end()
 
     def set_audio(self, *args, **kwargs):
@@ -185,16 +185,11 @@ class VizWindow(QMainWindow):
             pass
 
         # --- window chrome ---
-        # GPU path needs an opaque window (Qt cannot composite GL onto a
-        # translucent frameless window on Windows). MUSICVIZ_GL=1 enables it.
-        self._use_gl = os.environ.get("MUSICVIZ_GL", "0") == "1"
+        # The OpenGL galaxy is the only renderer; the window stays opaque.
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
         )
-        if not self._use_gl:
-            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        else:
-            self.setStyleSheet("background: #04060c;")
+        self.setStyleSheet("background: #04060c;")
         self.setWindowTitle("Melora")
         self.resize(1280, 720)
 
@@ -212,22 +207,14 @@ class VizWindow(QMainWindow):
             self.palette = types.SimpleNamespace(
                 ok=False, error=e, colors=[(90, 190, 255)])
 
-        # --- surface: GL when requested, ALWAYS fall back to QPainter ---
-        self.widget = None
-        if self._use_gl:
-            try:
-                import gl_viz
-                self.widget = gl_viz.create_visualizer(self)
-                print("GPU mode:", type(self.widget).__name__, file=sys.stderr)
-            except Exception as e:
-                print("GPU failed, falling back:", e, file=sys.stderr)
-                self.widget = None
-        if self.widget is None:
-            try:
-                from visualizer import LatticeViz
-                self.widget = LatticeViz(self)
-            except Exception:
-                self.widget = _FallbackWidget(self)
+        # --- surface: OpenGL galaxy only ---
+        try:
+            import gl_viz
+            self.widget = gl_viz.create_visualizer(self)
+            print("GPU mode:", type(self.widget).__name__, file=sys.stderr)
+        except Exception as e:
+            print("GPU init failed:", e, file=sys.stderr)
+            self.widget = _FallbackWidget(self)
         self.setCentralWidget(self.widget)
         try:
             if hasattr(self.widget, "set_layer_gains"):
@@ -2167,20 +2154,12 @@ def run() -> int:
     probe = _run_probe()
     if probe is not None:
         return probe
-    # --gl enables GPU particle mode (opaque window; Qt can't composite
-    # OpenGL onto a translucent frameless window on Windows)
-    frozen = bool(getattr(sys, "frozen", False))
-    use_gl = (("--gl" in sys.argv)
-              or ("--cpu" not in sys.argv
-                  and (frozen or os.environ.get("MUSICVIZ_GL") == "1")))
-    if "--cpu" in sys.argv:
-        os.environ["MUSICVIZ_GL"] = "0"
-    if use_gl:
-        os.environ["MUSICVIZ_GL"] = "1"
-        from PyQt6.QtGui import QSurfaceFormat
-        fmt = QSurfaceFormat()
-        fmt.setSwapInterval(1)          # vsync → steady 60fps
-        QSurfaceFormat.setDefaultFormat(fmt)
+    # Melora uses the OpenGL galaxy renderer only.
+    os.environ["MUSICVIZ_GL"] = "1"
+    from PyQt6.QtGui import QSurfaceFormat
+    fmt = QSurfaceFormat()
+    fmt.setSwapInterval(1)          # vsync → steady 60fps
+    QSurfaceFormat.setDefaultFormat(fmt)
     app = QApplication(sys.argv)
     lang = os.environ.get("MELORA_LANG", "").strip()
     if "--lang" in sys.argv:

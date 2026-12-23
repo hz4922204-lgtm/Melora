@@ -13,11 +13,6 @@ if not defined SILENT (
   echo.
 )
 
-rem First launch creates a desktop shortcut with the app icon.
-if exist "%~dp0make_shortcut.vbs" (
-  "%SystemRoot%\System32\wscript.exe" //B //Nologo "%~dp0make_shortcut.vbs" >nul 2>nul
-)
-
 set "PY="
 if not defined PY (
   py -3.12 -c "import PyQt6, numpy, PIL, soundcard, psutil, win32gui, winsdk" >nul 2>nul && set "PY=py -3.12"
@@ -45,15 +40,8 @@ if not errorlevel 1 exit /b 0
 
 if not defined SILENT (
   echo.
-  echo GPU launch failed. Starting normal mode...
-  echo.
-)
-%PY% main.py
-if not errorlevel 1 exit /b 0
-
-if not defined SILENT (
-  echo.
-  echo Melora could not start. Check the Python error above.
+  echo Melora could not start. OpenGL is required.
+  echo Check the Python error above.
   pause
 )
 exit /b 1

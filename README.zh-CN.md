@@ -22,7 +22,7 @@
 
 ## 功能
 
-- OpenGL 粒子渲染（`--gl`），GPU 路径失败时自动回退 QPainter。
+- OpenGL 粒子渲染。星河画面是 Melora 唯一的可视化。
 - WASAPI loopback 捕获系统输出，不依赖麦克风。
 - Windows SMTC 读取标题、歌手、播放位置、时长和专辑图；SMTC 不可用时用播放器窗口标题兜底。
 - 音频驱动通道：鼓点、低频、人声、高频瞬态、钢琴/拨弦、声场宽度、频谱质心。
@@ -35,8 +35,8 @@
 ## 运行环境
 
 - Windows 10 或 Windows 11，64 位。
-- 我的测试环境：Windows 10 22H2（Build 19045）、Python 3.12.8。Windows 11 我还没有单独测试；程序只使用两套系统共有的 SMTC、WASAPI loopback 和 Qt 接口，并保留窗口标题回退与 QPainter 回退。
-- GPU 模式需要可用的 OpenGL 驱动。
+- 我的测试环境：Windows 10 22H2（Build 19045）、Python 3.12.8。Windows 11 我还没有单独测试；程序只使用两套系统共有的 SMTC、WASAPI loopback 和 Qt 接口，并保留窗口标题回退。
+- 需要可用的 OpenGL 驱动；OpenGL 启动失败时显示错误提示。
 - 依赖见 `requirements.txt`。测试版本：PyQt6 6.11.0、numpy 2.5.3、Pillow 12.3.0、psutil 7.2.2、SoundCard 0.4.6、pywin32 312、winsdk 1.0.0b10、pywinauto 0.6.9。
 
 ## 安装与启动
@@ -61,9 +61,9 @@ python main.py --gl
 
 如果出现 `ModuleNotFoundError: No module named 'PyQt6'`，说明脚本调用到的 `python` 没装依赖。可以直接使用上面的独立版；如果继续用源码，建议用 Python 3.12 安装：`py -3.12 -m pip install -r requirements.txt`。
 
-`启动.bat` 默认先运行 GPU 模式；如果 GPU 进程异常退出，会自动用普通模式（`python main.py`）再启动一次。需要直接启动普通模式时，执行 `python main.py`。
+`启动.bat` 直接启动 OpenGL 星河画面（`python main.py --gl`）。
 
-首次启动会在桌面和程序目录生成 **Melora** 快捷方式。图标使用程序默认无封面时的深蓝三旋占位图（`assets/melora.ico`）。桌面快捷方式通过 `launch.vbs` 无控制台启动。
+安装器会创建桌面和开始菜单快捷方式。从源码启动只运行程序，不创建也不修改快捷方式。
 
 ## 语言
 
@@ -153,7 +153,6 @@ $env:MELORA_LANG = "zh"; python main.py --gl
 ```
 main.py              窗口、SMTC/播放时钟、歌词 HUD、入口
 gl_viz.py            OpenGL 粒子渲染
-visualizer.py        QPainter 渲染回退
 audio.py             WASAPI loopback 与频谱分析
 netease.py           歌词/封面查询与匹配缓存
 smtc_state.py        SMTC 会话与专辑图读取
@@ -162,9 +161,8 @@ widgets.py           顶栏
 tuner.py             设置面板
 i18n.py              中英文界面选择
 layer_selfcheck.py   离线自检
-启动.bat              GPU 优先启动，失败后回退普通模式
+启动.bat              从源码启动 OpenGL 星河画面
 launch.vbs           快捷方式使用的无控制台启动脚本
-make_shortcut.vbs    创建 Melora 快捷方式
 assets/melora.ico     程序/快捷方式图标
 ```
 
