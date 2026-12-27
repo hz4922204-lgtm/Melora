@@ -569,15 +569,20 @@ class VizWindow(QMainWindow):
 
     def _toggle_tuner(self):
         try:
+            # Keep the import unconditional: putting it inside the
+            # ``self._tuner is None`` branch makes ``tuner`` a local name that
+            # is only bound on the first call, so every later call raised
+            # UnboundLocalError (silently swallowed below) and the settings
+            # window could not be reopened after being closed.
+            import tuner
             if self._tuner is None:
-                import tuner
-            self._tuner = tuner.LayerTuner(
-                self, self._layer_gains,
-                {"audio_device": self._audio_device_pref,
-                 "low_power": self._low_power},
-                self._apply_gains, self._save_config,
-                self._apply_audio_device, self._apply_low_power,
-                self._apply_lyric_sources, on_refresh=self._manual_retry)
+                self._tuner = tuner.LayerTuner(
+                    self, self._layer_gains,
+                    {"audio_device": self._audio_device_pref,
+                     "low_power": self._low_power},
+                    self._apply_gains, self._save_config,
+                    self._apply_audio_device, self._apply_low_power,
+                    self._apply_lyric_sources, on_refresh=self._manual_retry)
             if self._tuner.isVisible():
                 self._tuner.hide()
             else:
