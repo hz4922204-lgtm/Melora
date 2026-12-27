@@ -3,11 +3,13 @@ from PyInstaller.utils.hooks import collect_all
 
 datas = []
 binaries = []
+binaries += [('native/gl_fast.dll', '.')]
 hiddenimports = [
     'soundcard.mediafoundation',
     'main', 'audio', 'gl_viz', 'netease', 'smtc_state',
     'palette', 'lattice', 'spectrum', 'widgets', 'tuner',
     'layer_selfcheck', 'i18n', 'player_local',
+    'native', 'native.melora_native',
     'pywinauto', 'pywinauto.controls.uiawrapper',
     'pywinauto.controls.uia_controls', 'comtypes',
     'comtypes.gen.UIAutomationClient',

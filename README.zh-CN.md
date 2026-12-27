@@ -6,15 +6,15 @@
 
 ![Melora 演示](docs/demo.gif)
 
-[演示视频（1080p）](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.1/Melora-demo-1080p.mp4) · [竖屏 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.1/Melora-demo-vertical-1080x1920.mp4)。视频使用原创合成演示音轨《星尘引力》和原创封面。
+[演示视频（1080p）](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.2/Melora-demo-1080p.mp4) · [竖屏 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.2/Melora-demo-vertical-1080x1920.mp4)。视频使用原创合成演示音轨《星尘引力》和原创封面。
 
 ## 当前版本状态
 
-**v1.0.1 · 2026-12-23 · 可用**
+**v1.0.2 · 2026-12-27 · 可用**
 
 - 平台：面向 Windows 10 / 11 64 位；我在 Windows 10 22H2（Build 19045）上实测。
 - 下载：[GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest)。
-- 这一版我把 OpenGL 星河画面设为唯一的可视化，移除了 CPU/QPainter 回退；启动器只走 GPU；安装器换成 Inno Setup 6.7.4。
+- 这一版我新增了原生 C/OpenMP 构帧器和向量化音频分析，默认用 3 个工作线程稳定帧率，加了单实例保护和更稳的启动轮询；OpenGL 星河画面、着色器、粒子数量、动画曲线和 UI 布局保持不变。
 - 支持播放器：网易云音乐、QQ 音乐、酷狗音乐、酷我音乐、Spotify、Apple Music、Amazon Music，以及其他提供 SMTC 的播放器。
 - 我实际测过：网易云音乐 3.1.45、QQ 音乐 22.22、酷狗 20.1.71、酷我 9.6.0.0_W1；酷我验证了暂停/恢复、播放中拖动进度条和本地文件。
 - Spotify、Amazon Music、Apple Music：我已安装并接入，实际播放需要登录对应账号；我目前没有拿到登录后的播放实测数据。

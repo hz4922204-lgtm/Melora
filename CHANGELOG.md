@@ -1,5 +1,22 @@
 # 更新记录
 
+## v1.0.2 — 2026-12-27
+
+**我的当前状态：v1.0.2 可用。我在 Windows 10 22H2（Build 19045）64 位上验证过；没有做代码签名；我还没有在 Windows 11 上单独测试。**
+
+### 本轮修改
+
+- 新增 `native/gl_fast.c`：把 OpenGL 星河的逐帧顶点缓冲计算编译为原生代码，使用 OpenMP 多线程；缺少 DLL 或加载失败时自动回落到原 Python 路径。
+- 原样保留画面公式、粒子数量、颜色、投影、图层隔离、着色器和 HUD/UI；顶点缓冲对照最大误差约 `3.4e-5`。
+- 64 段频谱能量改为按唯一 FFT 区间向量化计算，onset 统计和标量裁剪去掉小块 NumPy 分配；音频分析从约 `1.77 ms` 降到 `0.55 ms`。
+- 原生构帧默认使用 3 个 OpenMP 工作线程（可用 `MELORA_NATIVE_THREADS` 覆盖），避免多线程在整机高负载下互相争抢；本机高负载采样帧间隔中位 `16.4 ms`、均值 `16.3 ms`、p95 `18.7 ms`，构帧中位约 `3.1 ms`。
+- 新增单实例保护：重复点击快捷方式只唤醒已运行窗口，不再启动第二个 OpenMP/音频实例。
+- 修复启动阶段偶发退出：串行化后台 SMTC/WinRT 轮询，只在真实 SMTC 会话抓取封面；未运行时不再导入 pywinauto/pythonwin/MFC；将播放器监听延后到主窗口创建后，并写入崩溃诊断日志。
+
+### English summary
+
+I released Melora v1.0.2 with a native C/OpenMP galaxy frame builder (three workers by default), a vectorized audio-analysis path, a single-instance guard, and more stable startup polling. The OpenGL-only visuals, shaders, particle counts, animation curves and HUD/UI layout stay unchanged. The Windows package is still built with PyInstaller and the per-user Inno Setup installer.
+
 ## v1.0.1 — 2026-12-23
 
 **我的当前状态：v1.0.1 可用。我在 Windows 10 22H2（Build 19045）64 位上验证过；没有做代码签名；我还没有在 Windows 11 上单独测试。**

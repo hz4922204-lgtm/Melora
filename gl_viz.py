@@ -533,6 +533,14 @@ class GLViz(QOpenGLWidget):
             "kick": 1.0, "bass": 1.0, "vocal": 1.0,
             "high": 1.0, "pluck": 1.0, "width": 1.0, "centroid": 1.0,
         }
+        self._native = None
+        if not os.environ.get("MUSICVIZ_NO_NATIVE"):
+            try:
+                from native.melora_native import NativeBuilder
+                self._native = NativeBuilder(self)
+            except Exception as e:
+                print("native galaxy acceleration unavailable:", e,
+                      file=sys.stderr)
         self._last_paint = time.perf_counter()
         # NOTE: no private frame timer. MainWindow drives _tick() together
         # with the audio frame, so smoothing is never stepped twice.
@@ -1343,8 +1351,30 @@ class GLViz(QOpenGLWidget):
         self.update()
 
     # ----------------------------------------------------------- build ----
+    def _isolate_layer(self, only):
+        spans = {"galaxy": (G0, G1), "stars": (T0, T1),
+                 "arms": (E0, E1), "sparks": (S0, S1),
+                 "core": (C0, C1),
+                 "nucleus": (C0 + N_GLOW, C0 + N_GLOW + N_NUC),
+                 "flare": (C0 + N_GLOW + N_NUC, C1)}
+        for name, (a, bnd) in spans.items():
+            if name == only:
+                continue
+            if only == "core" and name in ("nucleus", "flare"):
+                continue
+            if only in ("nucleus", "flare") and name == "core":
+                continue
+            self._buf[a:bnd, 5] = 0.0
+        if only != "galaxy":
+            self._buf_lines[:, 5] = 0.0
+
     def _build(self, w, h, dpr=1.0):
         only = os.environ.get("MUSICVIZ_LAYER") or ""
+        if self._native is not None:
+            self._native.build(self, w, h, dpr)
+            if only:
+                self._isolate_layer(only)
+            return self._buf, self._buf_lines, self._buf_spine, only
         t = self._t
         bass, mid, treb = self._bass, self._mid, self._treble
         voc = self._voc_s
@@ -1722,21 +1752,7 @@ class GLViz(QOpenGLWidget):
 
         # ============ optional layer isolation ============
         if only:
-            spans = {"galaxy": (G0, G1), "stars": (T0, T1),
-                     "arms": (E0, E1), "sparks": (S0, S1),
-                     "core": (C0, C1),
-                     "nucleus": (C0 + N_GLOW, C0 + N_GLOW + N_NUC),
-                     "flare": (C0 + N_GLOW + N_NUC, C1)}
-            for name, (a, bnd) in spans.items():
-                if name == only:
-                    continue
-                if only == "core" and name in ("nucleus", "flare"):
-                    continue
-                if only in ("nucleus", "flare") and name == "core":
-                    continue
-                buf[a:bnd, 5] = 0.0
-            if only != "galaxy":
-                lbuf[:, 5] = 0.0
+            self._isolate_layer(only)
 
         # ============ galaxy silk trails ============
         cur_x = buf[G0:G1, 0]

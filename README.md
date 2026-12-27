@@ -6,15 +6,15 @@ A Windows desktop music visualizer I built. It captures system output, reads the
 
 ![Melora demo](docs/demo.gif)
 
-[Demo video (1080p)](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.1/Melora-demo-1080p.mp4) · [Vertical 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.1/Melora-demo-vertical-1080x1920.mp4). The demo uses an original synthetic track and original cover artwork.
+[Demo video (1080p)](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.2/Melora-demo-1080p.mp4) · [Vertical 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.2/Melora-demo-vertical-1080x1920.mp4). The demo uses an original synthetic track and original cover artwork.
 
 ## Current status
 
-**v1.0.1 · 2026-12-23 · Available**
+**v1.0.2 · 2026-12-27 · Available**
 
 - Platform: targets Windows 10 / 11 64-bit; I tested it on Windows 10 22H2 (Build 19045).
 - Download: [GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest).
-- What I changed in this release: OpenGL galaxy rendering is now the only visualizer; I removed the CPU/QPainter fallback, launchers stay on GPU, and the installer now uses Inno Setup 6.7.4.
+- What I changed in this release: I added a native C/OpenMP galaxy frame builder, vectorized the audio analysis, limited the native builder to three workers by default for stable frame pacing, added a single-instance guard, and made startup polling more robust. The OpenGL-only visuals, shaders, particle counts, animation curves and UI layout stay unchanged.
 - Players I support: NetEase Cloud Music, QQ Music, Kugou, Kuwo, Spotify, Apple Music, Amazon Music and any other player that publishes SMTC.
 - What I have actually tested: NetEase Cloud Music 3.1.45, QQ Music 22.22, Kugou 20.1.71 and Kuwo 9.6.0.0_W1; for Kuwo I tested pause/resume, seeking during playback and local files.
 - Spotify, Amazon Music and Apple Music: I installed and wired them up, but real playback requires signing in to each account; I do not have post-login playback results yet.

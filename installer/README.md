@@ -40,7 +40,7 @@ The script runs PyInstaller, stages the runtime files, and writes
 
 - silent upgrade over the old IExpress install while Melora was running;
 - running instance closed by the installer;
-- legacy uninstall registry entry removed and version shown as 1.0.1;
+- legacy uninstall registry entry removed and version shown as 1.0.2;
 - Desktop and Start Menu shortcuts point to `Melora.exe --gl`;
 - user caches, settings and token files retained across upgrade;
 - silent uninstall removed app files, shortcuts and Installed apps entry while

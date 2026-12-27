@@ -30,6 +30,10 @@ N_FFT = 4096          # larger FFT → real bass resolution
 N_BANDS = 64
 
 
+def _clip(x, lo, hi):
+    return lo if x < lo else (hi if x > hi else x)
+
+
 class SpectrumCapture:
     def __init__(self, sample_rate=SAMPLE_RATE):
         self.sample_rate = sample_rate
@@ -88,6 +92,32 @@ class SpectrumCapture:
             [float(freqs[idx].mean()) if len(idx) else 30.0 for idx in self._band_idx],
             dtype=np.float32,
         )
+
+        # The low log bands often resolve to the same single bin.  Compress
+        # those repeated ranges into a small monotonic table so the 64-band
+        # energy pass can use two vectorized reduceat calls per audio block.
+        keys = []
+        key_to_pos = {}
+        band_map = []
+        for idx in self._band_idx:
+            key = (int(idx[0]), int(idx[-1]) + 1)
+            pos = key_to_pos.get(key)
+            if pos is None:
+                pos = len(keys)
+                key_to_pos[key] = pos
+                keys.append(key)
+            band_map.append(pos)
+        self._band_starts_v = np.array([k[0] for k in keys], dtype=np.int32)
+        band_ends = np.array([k[1] for k in keys], dtype=np.int32)
+        self._band_counts_v = (band_ends - self._band_starts_v).astype(np.float32)
+        self._band_map_v = np.array(band_map, dtype=np.int32)
+        self._band_cut_v = int(band_ends.max())
+        covered = np.zeros(self._band_cut_v, dtype=bool)
+        for a, b in keys:
+            covered[a:b] = True
+        self._band_gaps_v = np.where(~covered)[0].astype(np.int32)
+        tilt = 1.0 + (200.0 / (self._band_hz + 80.0)) * 0.55
+        self._tilt = np.clip(tilt, 1.0, 2.4).astype(np.float32)
 
         # per-band adaptive noise floor / gain (so bass doesn't get eaten)
         self._band_gain = np.ones(N_BANDS, dtype=np.float32)
@@ -280,7 +310,7 @@ class SpectrumCapture:
         # --- 持续包络：平滑 RMS，长音/铺底的主驱动 ---
         try:
             env_db = 20.0 * math.log10(mid_rms + 1e-9)
-            env_target = float(np.clip((env_db + 50.0) / 40.0, 0.0, 1.0)) * gate
+            env_target = _clip((env_db + 50.0) / 40.0, 0.0, 1.0) * gate
         except Exception:
             env_target = 0.0
         self.envelope += (env_target - self.envelope) * (
@@ -290,7 +320,7 @@ class SpectrumCapture:
         try:
             low_mag = float(mag[1:20].mean())
             low_db = 20.0 * math.log10(low_mag + 1e-8)
-            low_target = float(np.clip((low_db + 55.0) / 45.0, 0.0, 1.0)) * gate
+            low_target = _clip((low_db + 55.0) / 45.0, 0.0, 1.0) * gate
         except Exception:
             low_target = 0.0
         self.bass_slow += (low_target - self.bass_slow) * (
@@ -337,18 +367,30 @@ class SpectrumCapture:
                 # still creates a sharp spectral flux.  Use flux novelty only;
                 # legato notes have smooth spectra and stay below threshold.
                 def onset_score(history, value, floor_rel=0.12):
-                    prev = np.asarray(history[-40:], dtype=np.float32)
-                    if prev.size < 6:
+                    # `history` includes the current value as its last item.
+                    # The reference consumes the previous <=40 values.  A
+                    # plain Python loop avoids allocating/converting a numpy
+                    # array several times for a tiny 40-element window.
+                    prev = history[-41:-1]
+                    n = len(prev)
+                    if n < 6:
                         return 0.0
-                    mean = float(prev.mean())
-                    std = max(float(prev.std()), floor_rel * mean, 1e-5)
+                    mean = sum(prev) / n
+                    var = sum((v - mean) * (v - mean) for v in prev) / n
+                    std = math.sqrt(var)
+                    floor = floor_rel * mean
+                    if std < floor:
+                        std = floor
+                    if std < 1e-5:
+                        std = 1e-5
                     z = (value - mean) / std
-                    return max(0.0, (z - 1.35) / 2.2)
+                    out = (z - 1.35) / 2.2
+                    return out if out > 0.0 else 0.0
 
-                low_score = onset_score(self._low_hist[:-1], low_flux, 0.10)
-                high_score = onset_score(self._high_hist[:-1], high_flux, 0.12)
+                low_score = onset_score(self._low_hist, low_flux, 0.10)
+                high_score = onset_score(self._high_hist, high_flux, 0.12)
                 low_score = max(low_score, onset_score(
-                    self._flux_hist[:-1], flux, 0.12) * 0.25)
+                    self._flux_hist, flux, 0.12) * 0.25)
                 low_score *= gate
                 high_score *= gate
 
@@ -377,7 +419,7 @@ class SpectrumCapture:
                 # piano / plucked notes: mid-band flux, tonal spread, and
                 # clearly stronger than the hi-hat/noise high band
                 mid_score = onset_score(
-                    self._midflux_hist[:-1], mid_flux, 0.10) * gate
+                    self._midflux_hist, mid_flux, 0.10) * gate
                 self._mid_gap += 1
                 if (mid_score > 0.06 and self._mid_gap >= 12
                         and mid_spread >= 20
@@ -395,12 +437,15 @@ class SpectrumCapture:
                 self.high_transient *= 0.90
                 self.mid_transient *= 0.90
 
-        # --- bands ---
-        bands = np.zeros(N_BANDS, dtype=np.float32)
-        for i, idx in enumerate(self._band_idx):
-            # use mean+peak blend so short bass bins still show
-            seg = mag[idx]
-            bands[i] = float(0.65 * seg.max() + 0.35 * seg.mean())
+        # --- bands (mean+peak blend, vectorized over unique bin ranges) ---
+        work = mag[:self._band_cut_v].copy()
+        if self._band_gaps_v.size:
+            work[self._band_gaps_v] = 0.0
+        peak = np.maximum.reduceat(work, self._band_starts_v)
+        total = np.add.reduceat(work, self._band_starts_v)
+        vals = (0.65 * peak
+                + 0.35 * (total / self._band_counts_v)).astype(np.float32)
+        bands = vals[self._band_map_v]
 
         # per-band adaptive noise floor; suppress residual noise much harder
         # than musical transients and additionally weight by SNR
@@ -417,15 +462,13 @@ class SpectrumCapture:
         norm = np.clip((db + 52.0) / 52.0, 0.0, 1.0)
 
         # bass tilt: give low bands more dynamic range
-        hz = self._band_hz
-        tilt = np.clip(1.0 + (200.0 / (hz + 80.0)) * 0.55, 1.0, 2.4).astype(np.float32)
-        norm = np.clip(norm * tilt, 0.0, 1.0)
+        norm = np.clip(norm * self._tilt, 0.0, 1.0)
 
         # gentle AGC, capped so it can never turn silence into a light show
         mean = float(norm.mean()) + 1e-4
         if gate > 0.12:
             self._gain += (0.28 / max(mean, 0.08) - self._gain) * 0.012
-        self._gain = float(np.clip(self._gain, 0.5, 2.4))
+        self._gain = _clip(self._gain, 0.5, 2.4)
         target = np.clip(norm * gate * self._gain, 0.0, 1.0)
 
         # time smoothing: VERY fast attack (low latency), slower release
@@ -436,10 +479,10 @@ class SpectrumCapture:
         self.raw = target
 
         # region features (max in region → punches through)
-        self.bass = float(np.clip(self.spectrum[self._bass_idx].max() * 1.15, 0.0, 1.0))
-        self.mid = float(np.clip(self.spectrum[self._mid_idx].max(), 0.0, 1.0))
-        self.treble = float(np.clip(self.spectrum[self._treble_idx].max(), 0.0, 1.0))
-        self.energy = float(np.clip(self.spectrum.mean() * 1.8, 0.0, 1.0))
+        self.bass = _clip(float(self.spectrum[self._bass_idx].max()) * 1.15, 0.0, 1.0)
+        self.mid = _clip(float(self.spectrum[self._mid_idx].max()), 0.0, 1.0)
+        self.treble = _clip(float(self.spectrum[self._treble_idx].max()), 0.0, 1.0)
+        self.energy = _clip(float(self.spectrum.mean()) * 1.8, 0.0, 1.0)
         self.level = self.energy
 
         # 人声:  mid-band energy relative to bass+treble → voice presence
@@ -448,18 +491,18 @@ class SpectrumCapture:
         treb_raw = float(self.spectrum[self._treble_idx].mean())
         # high vocal / low bass+treble = singing
         ratio = vocal_raw / (vocal_raw + bass_raw + treb_raw + 1e-4)
-        self.vocal = float(np.clip(self.vocal * 0.88 + min(1.0, ratio * 1.6) * vocal_raw * 2.2 * 0.12, 0.0, 1.0))
+        self.vocal = _clip(self.vocal * 0.88
+                           + min(1.0, ratio * 1.6) * vocal_raw * 2.2 * 0.12,
+                           0.0, 1.0)
 
         # spectral centroid (brightness): 直接由 FFT 幅度算，再对数映射到
         # 0..1，低频暗淡 → 0，高频清亮 → 1；只用于原地闪烁频率
         try:
-            w = mag.copy()
-            w[:2] = 0.0
-            total = float(w.sum()) + 1e-9
-            centroid_hz = float((w * self._freqs).sum() / total)
+            total = float(mag[2:].sum()) + 1e-9
+            centroid_hz = float(np.dot(mag[2:], self._freqs[2:])) / total
             centroid = math.log2(max(centroid_hz, 80.0) / 80.0) \
                 / math.log2(8000.0 / 80.0)
-            centroid = float(np.clip(centroid, 0.0, 1.0)) * gate
+            centroid = _clip(centroid, 0.0, 1.0) * gate
         except Exception:
             centroid = 0.4
         self.brightness += (centroid - self.brightness) * (
@@ -473,4 +516,4 @@ class SpectrumCapture:
             + 0.16 * self.brightness
         )
         # slow follow so ballads stay soft, rock stays hot
-        self.intensity = float(np.clip(self.intensity * 0.965 + raw_i * 0.035, 0.0, 1.0))
+        self.intensity = _clip(self.intensity * 0.965 + raw_i * 0.035, 0.0, 1.0)

@@ -18,6 +18,7 @@ _state = {
 _lock = threading.Lock()
 _thread = None
 _art_lock = threading.Lock()
+_poll_lock = threading.Lock()
 _art_cache = {}
 _art_busy = set()
 _art_fail = {}
@@ -57,7 +58,10 @@ def start(on_change=None, interval=0.35):
                 s["art_key"] = key if art else ""
                 with _lock:
                     _state.update(s)
-                if key and art is None:
+                # Only a real SMTC session can supply thumbnail bytes.
+                # Window-title fallbacks have no artwork and spawning the
+                # art thread for them just creates a second WinRT poll.
+                if s.get("source") == "smtc" and key and art is None:
                     _start_art_fetch(key)
                 if on_change is not None and s != last_report:
                     last_report = s
@@ -191,6 +195,15 @@ async def _read_one(session, with_art=False):
 
 
 def _poll_once(with_art=False):
+    # Windows media sessions are polled from both the metadata watcher and
+    # its short-lived artwork worker.  Keep those WinRT/asyncio calls strictly
+    # serial: concurrent asyncio.run() loops against winsdk can race while
+    # Python's GC is collecting their wrapper objects.
+    with _poll_lock:
+        return _poll_once_unlocked(with_art)
+
+
+def _poll_once_unlocked(with_art=False):
     """Poll all media sessions and pick the best one."""
     import asyncio
     try:

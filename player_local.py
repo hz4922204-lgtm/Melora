@@ -241,10 +241,11 @@ def _uia_percent(value) -> float:
 
 
 def _kugou_loop() -> None:
-    try:
-        from pywinauto import Desktop
-    except Exception:
-        return
+    # Keep the UIA/pywinauto import lazy.  Most machines have no KuGou
+    # window; loading pywinauto/pythonwin/MFC unconditionally adds startup
+    # cost and drags a second GUI automation stack into the process for no
+    # benefit.  Only construct the UIA snapshot once KuGou is actually found.
+    Desktop = None
     hwnd = 0
     slider = None
     tracker = _PlaybackTracker()
@@ -283,6 +284,14 @@ def _kugou_loop() -> None:
                 tracker = _PlaybackTracker()
                 time.sleep(1.0)
                 continue
+            if Desktop is None:
+                try:
+                    from pywinauto import Desktop as _Desktop
+                    Desktop = _Desktop
+                except Exception:
+                    _publish(_kugou, None)
+                    time.sleep(5.0)
+                    continue
             win = Desktop(backend="uia").window(handle=hwnd)
             best = None
             best_width = 0.0

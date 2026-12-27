@@ -36,6 +36,8 @@ _DEFAULT_GAINS = {
     "kick": 1.0, "bass": 1.0, "vocal": 1.0,
     "high": 1.0, "pluck": 1.0, "width": 1.0, "centroid": 1.0,
 }
+_crash_fp = None
+_instance_mutex = None
 
 
 def _song_key(title, artist):
@@ -47,6 +49,60 @@ def _base_dir():
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
     return os.path.dirname(os.path.abspath(__file__))
+
+
+def _activate_existing_window():
+    """Bring the already-running Melora window to the foreground."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+        user32.FindWindowW.restype = ctypes.c_void_p
+        user32.IsIconic.argtypes = [ctypes.c_void_p]
+        user32.IsIconic.restype = ctypes.c_int
+        user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+        for _ in range(80):
+            hwnd = user32.FindWindowW(None, "Melora")
+            if hwnd:
+                user32.ShowWindow(hwnd, 9 if user32.IsIconic(hwnd) else 5)
+                user32.SetForegroundWindow(hwnd)
+                return
+            time.sleep(0.1)
+    except Exception:
+        pass
+
+
+def _acquire_single_instance():
+    """Only one Melora process may own the visualizer at a time.
+
+    A second shortcut click wakes the existing window instead of creating
+    another 10-thread OpenMP renderer and another audio-capture loop.
+    """
+    global _instance_mutex
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        handle = kernel32.CreateMutexW(None, False, "Local\\Melora_SingleInstance")
+        err = ctypes.get_last_error()
+        if not handle:
+            return True
+        if err == 183:  # ERROR_ALREADY_EXISTS
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle(handle)
+            _activate_existing_window()
+            return False
+        _instance_mutex = handle
+        return True
+    except Exception:
+        return True
 
 
 def _estimate_line_seconds(text):
@@ -174,13 +230,6 @@ class VizWindow(QMainWindow):
             import netease
             self._lyric_sources = netease.set_enabled_providers(
                 self._lyric_sources)
-        except Exception:
-            pass
-
-        # single SMTC watcher thread
-        try:
-            import smtc_state
-            smtc_state.start()
         except Exception:
             pass
 
@@ -2154,8 +2203,18 @@ def run() -> int:
     probe = _run_probe()
     if probe is not None:
         return probe
+    if not _acquire_single_instance():
+        return 0
     # Melora uses the OpenGL galaxy renderer only.
     os.environ["MUSICVIZ_GL"] = "1"
+    try:
+        import faulthandler
+        global _crash_fp
+        _crash_fp = open(os.path.join(_base_dir(), "melora_crash.log"),
+                         "w", encoding="utf-8", buffering=1)
+        faulthandler.enable(_crash_fp, all_threads=True)
+    except Exception:
+        _crash_fp = None
     from PyQt6.QtGui import QSurfaceFormat
     fmt = QSurfaceFormat()
     fmt.setSwapInterval(1)          # vsync → steady 60fps
@@ -2171,6 +2230,13 @@ def run() -> int:
     app.setApplicationName("Melora")
     win = VizWindow()
     win.show()
+    # Start media/player watchers only after the main window exists.  This
+    # keeps WinRT and UIA initialization out of the critical startup path.
+    try:
+        import smtc_state
+        smtc_state.start()
+    except Exception:
+        pass
     return app.exec()
 
 
