@@ -18,6 +18,12 @@ signature scan of cloudmusic.dll locates the engine playback-time variable;
 the process is opened only with PROCESS_VM_READ.  Signature failures fall
 back to the window-title / monotonic clock path.
 
+QQ Music normally exposes a complete SMTC timeline while playing.  When a
+build has a title/play-state session but no usable timeline, its visible
+window still shows the current and total time labels.  A lazy UIAutomation
+reader caches those two labels and fills only the missing clock data; SMTC
+keeps supplying the higher-precision position when it is valid.
+
 Kuwo's PlayerCore layout and version gate were adapted from the MIT-licensed
 VTB-LINK/Metabox-Nexus-PlayerCap project; this module is a read-only Python
 reimplementation.  See docs/API.md for the source and optional CDP notes.
@@ -41,6 +47,7 @@ _data_lock = threading.Lock()
 _kugou: Dict[str, Any] = {}
 _kuwo: Dict[str, Any] = {}
 _netease: Dict[str, Any] = {}
+_qq: Dict[str, Any] = {}
 
 
 def start() -> None:
@@ -51,7 +58,8 @@ def start() -> None:
         _started = True
         for target, name in ((_kugou_loop, "kugou-uia"),
                              (_kuwo_loop, "kuwo-core"),
-                             (_netease_loop, "netease-mem")):
+                             (_netease_loop, "netease-mem"),
+                             (_qq_loop, "qq-uia")):
             threading.Thread(target=target, daemon=True, name=name).start()
 
 
@@ -95,11 +103,18 @@ def get_netease_position(max_age: float = 1.5) -> Optional[dict]:
     return _fresh(_netease, max_age)
 
 
+def get_qq_progress(max_age: float = 1.5) -> Optional[dict]:
+    """Current position/duration from QQ Music's visible time labels."""
+    start()
+    return _fresh(_qq, max_age)
+
+
 def snapshot() -> Dict[str, Optional[dict]]:
     """Diagnostic view used by the verification harness."""
     return {"kugou": get_kugou_progress(10.0),
             "kuwo": get_kuwo_position(10.0),
-            "netease": get_netease_position(10.0)}
+            "netease": get_netease_position(10.0),
+            "qq": get_qq_progress(10.0)}
 
 
 class _PlaybackTracker:
@@ -214,13 +229,12 @@ class _PlaybackTracker:
 # ------------------------------------------------------------------ KuGou ---
 def _find_kugou_window() -> int:
     try:
-        import psutil
         import win32gui
         import win32process
     except Exception:
         return 0
-    pids = {p.pid for p in psutil.process_iter(["name"])
-            if (p.info.get("name") or "").lower() == "kugou.exe"}
+    pids = {pid for pid, _parent, name in _toolhelp_process_table()
+            if name == "kugou.exe"}
     if not pids:
         return 0
     found = []
@@ -312,11 +326,11 @@ def _kugou_loop() -> None:
             win = Desktop(backend="uia").window(handle=hwnd)
             best = None
             best_width = 0.0
-            for ctrl in win.descendants():
+            # Native UIA filtering avoids materializing ~950 KuGou controls
+            # just to find the two sliders (2.7 s -> ~0.7 s on the test PC).
+            for ctrl in win.descendants(control_type="Slider"):
                 try:
                     info = ctrl.element_info
-                    if (info.control_type or "") != "Slider":
-                        continue
                     rect = info.rectangle
                     width = float(rect.right - rect.left)
                     if width >= 200.0 and width > best_width:
@@ -399,21 +413,16 @@ class _KwCore:
             return False
         self.close()
         try:
-            main = None
-            for p in psutil.process_iter(["name"]):
-                if (p.info.get("name") or "").lower() == "kwmusic.exe":
-                    main = p
-                    break
-            if main is None:
+            procs = _toolhelp_process_table()
+            main_pids = {pid for pid, _parent, name in procs
+                         if name == "kwmusic.exe"}
+            services = [pid for pid, parent, name in procs
+                        if name == "kwservice.exe" and parent in main_pids]
+            if not services:
                 return False
-            service = None
-            for child in main.children():
-                if (child.name() or "").lower() == "kwservice.exe":
-                    service = child
-                    break
-            if service is None:
-                return False
-            mappings = [m for m in service.memory_maps(grouped=False)
+            service_pid = services[0]
+            process = psutil.Process(service_pid)
+            mappings = [m for m in process.memory_maps(grouped=False)
                         if (m.path or "").lower().endswith("playercore.dll")]
             if not mappings:
                 return False
@@ -423,11 +432,11 @@ class _KwCore:
             base = min(int(m.addr, 16) for m in mappings)
             h = self.kernel.OpenProcess(
                 _PROCESS_QUERY_INFORMATION | _PROCESS_VM_READ,
-                False, int(service.pid))
+                False, int(service_pid))
             if not h:
                 return False
             self.handle = h
-            self.pid = int(service.pid)
+            self.pid = int(service_pid)
             self.base = base
             if not self._resolve_singleton(base):
                 self.close()
@@ -657,6 +666,39 @@ class _ProcessEntry32W(ctypes.Structure):
     ]
 
 
+def _toolhelp_process_table():
+    """Return (pid, parent_pid, lower-case exe name) for all processes."""
+    try:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
+        kernel.CreateToolhelp32Snapshot.restype = wt.HANDLE
+        kernel.Process32FirstW.argtypes = [
+            wt.HANDLE, ctypes.POINTER(_ProcessEntry32W)]
+        kernel.Process32FirstW.restype = wt.BOOL
+        kernel.Process32NextW.argtypes = [
+            wt.HANDLE, ctypes.POINTER(_ProcessEntry32W)]
+        kernel.Process32NextW.restype = wt.BOOL
+        kernel.CloseHandle.argtypes = [wt.HANDLE]
+        snap = kernel.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
+        if not snap:
+            return []
+        out = []
+        try:
+            entry = _ProcessEntry32W()
+            entry.dwSize = ctypes.sizeof(entry)
+            ok = kernel.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                out.append((int(entry.th32ProcessID),
+                            int(entry.th32ParentProcessID),
+                            (entry.szExeFile or "").lower()))
+                ok = kernel.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            kernel.CloseHandle(snap)
+        return out
+    except Exception:
+        return []
+
+
 def _scan_netease_signature(data: bytes) -> Optional[int]:
     """Return the unique offset of the playback-time writer, else None."""
     if len(data) < len(_NCM_AOB):
@@ -708,12 +750,6 @@ class _NcmTimeline:
         self.kernel.CloseHandle.argtypes = [wt.HANDLE]
         self.kernel.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
         self.kernel.CreateToolhelp32Snapshot.restype = wt.HANDLE
-        self.kernel.Process32FirstW.argtypes = [
-            wt.HANDLE, ctypes.POINTER(_ProcessEntry32W)]
-        self.kernel.Process32FirstW.restype = wt.BOOL
-        self.kernel.Process32NextW.argtypes = [
-            wt.HANDLE, ctypes.POINTER(_ProcessEntry32W)]
-        self.kernel.Process32NextW.restype = wt.BOOL
         self.kernel.Module32FirstW.argtypes = [
             wt.HANDLE, ctypes.POINTER(_ModuleEntry32W)]
         self.kernel.Module32FirstW.restype = wt.BOOL
@@ -743,25 +779,6 @@ class _NcmTimeline:
             return None
         finally:
             self.kernel.CloseHandle(snap)
-
-    def _cloudmusic_processes(self):
-        """Return (pid, parent_pid) for cloudmusic.exe without psutil."""
-        snap = self.kernel.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
-        if not snap:
-            return []
-        out = []
-        try:
-            entry = _ProcessEntry32W()
-            entry.dwSize = ctypes.sizeof(entry)
-            ok = self.kernel.Process32FirstW(snap, ctypes.byref(entry))
-            while ok:
-                if (entry.szExeFile or "").lower() == "cloudmusic.exe":
-                    out.append((int(entry.th32ProcessID),
-                                int(entry.th32ParentProcessID)))
-                ok = self.kernel.Process32NextW(snap, ctypes.byref(entry))
-        finally:
-            self.kernel.CloseHandle(snap)
-        return out
 
     def _read_with(self, handle, addr: int, n: int) -> bytes:
         if not handle or n <= 0:
@@ -815,7 +832,8 @@ class _NcmTimeline:
 
     def open(self) -> bool:
         self.close()
-        procs = self._cloudmusic_processes()
+        procs = [(pid, parent) for pid, parent, name
+                 in _toolhelp_process_table() if name == "cloudmusic.exe"]
         all_pids = {pid for pid, _parent in procs}
         # The main process owns the engine clock.  Renderer/GPU children are
         # parented by it and load their own -1 copy of the variable; try them
@@ -894,4 +912,215 @@ def _netease_loop() -> None:
             reader.close()
             _publish(_netease, None)
             tracker = _PlaybackTracker()
+            time.sleep(0.8)
+
+
+# -------------------------------------------------------------------- QQ ---
+def _parse_clock_label(text) -> Optional[float]:
+    """Parse "mm:ss" or "hh:mm:ss" from a visible player time label."""
+    s = str(text or "").strip()
+    if s.count(":") not in (1, 2):
+        return None
+    parts = s.split(":")
+    if any(not part.isdigit() for part in parts):
+        return None
+    if len(parts) == 2:
+        if not (1 <= len(parts[0]) <= 3 and len(parts[1]) == 2):
+            return None
+    elif not (1 <= len(parts[0]) <= 3 and len(parts[1]) == 2
+              and len(parts[2]) == 2):
+        return None
+    vals = [int(part) for part in parts]
+    if len(vals) == 2:
+        return float(vals[0] * 60 + vals[1])
+    return float(vals[0] * 3600 + vals[1] * 60 + vals[2])
+
+
+def _find_qq_window() -> int:
+    try:
+        import win32gui
+        import win32process
+    except Exception:
+        return 0
+    pids = {pid for pid, _parent, name in _toolhelp_process_table()
+            if name == "qqmusic.exe"}
+    if not pids:
+        return 0
+    found = []
+
+    def visit(hwnd, _):
+        try:
+            if not win32gui.IsWindowVisible(hwnd):
+                return True
+            title = str(win32gui.GetWindowText(hwnd) or "").strip()
+            if not title or title.startswith("桌面歌词"):
+                return True
+            _thread, pid = win32process.GetWindowThreadProcessId(hwnd)
+            if pid not in pids:
+                return True
+            if str(win32gui.GetClassName(hwnd) or "") != "TXGuiFoundation":
+                return True
+            left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+            width, height = right - left, bottom - top
+            if width < 600 or height < 300:
+                return True
+            found.append((1 if " - " in title else 0, width * height, hwnd))
+        except Exception:
+            pass
+        return True
+
+    try:
+        win32gui.EnumWindows(visit, None)
+    except Exception:
+        return 0
+    if not found:
+        return 0
+    found.sort(reverse=True)
+    return int(found[0][2])
+
+
+class _LabelTracker:
+    """Infer playback from whole-second UI time labels.
+
+    QQ's visible labels only change once a second, so the generic 1x per-poll
+    tracker can never see two consecutive advancing samples.  Two distinct
+    advances inside three seconds mean playback; no advance for 2.2 seconds
+    means pause.  Large jumps are seeks and preserve the current play state.
+    """
+
+    def __init__(self, window: float = 3.0, pause_after: float = 2.2,
+                 seek_min: float = 2.0):
+        self.window = float(window)
+        self.pause_after = float(pause_after)
+        self.seek_min = float(seek_min)
+        self.identity = None
+        self.last_pos = None
+        self.last_ts = None
+        self.playing = False
+        self.seek_seq = 0
+        self.advances = []
+        self.last_advance_ts = 0.0
+
+    def update(self, pos, identity, now):
+        pos = float(pos)
+        if self.identity != identity or self.last_pos is None:
+            self.identity = identity
+            self.last_pos = pos
+            self.last_ts = now
+            self.playing = False
+            self.seek_seq = 0
+            self.advances = []
+            self.last_advance_ts = now
+            return self.playing, self.seek_seq
+        dt = max(0.05, now - float(self.last_ts or now))
+        delta = pos - self.last_pos
+        if abs(delta) > max(self.seek_min, dt * 2.5 + 0.5):
+            self.seek_seq += 1
+            self.last_pos = pos
+            self.last_ts = now
+            self.last_advance_ts = now
+            self.advances = []
+            return self.playing, self.seek_seq
+        if delta > 0.0:
+            self.advances = [t for t in self.advances
+                             if now - t <= self.window]
+            self.advances.append(now)
+            self.last_advance_ts = now
+            if len(self.advances) >= 2:
+                self.playing = True
+        elif now - self.last_advance_ts > self.pause_after:
+            self.playing = False
+            self.advances = []
+        self.last_pos = pos
+        self.last_ts = now
+        return self.playing, self.seek_seq
+
+
+def _qq_tracker():
+    # QQ's visible time labels only change once per second.
+    return _LabelTracker()
+
+
+def _qq_loop() -> None:
+    Desktop = None
+    hwnd = 0
+    labels = None
+    tracker = _qq_tracker()
+    while True:
+        try:
+            if labels and hwnd and _window_alive(hwnd):
+                try:
+                    cur = _parse_clock_label(labels[0].window_text())
+                    dur = _parse_clock_label(labels[1].window_text())
+                    if (cur is not None and dur is not None
+                            and 3.0 <= dur <= 7200.0
+                            and -1.0 <= cur <= dur + 2.0):
+                        pos = max(0.0, cur)
+                        now = time.monotonic()
+                        playing, seek_seq = tracker.update(
+                            pos, round(dur, 2), now)
+                        _publish(_qq, {
+                            "pos": pos,
+                            "duration": dur,
+                            "playing": bool(playing),
+                            "seek_seq": seek_seq,
+                        })
+                        time.sleep(0.25)
+                        continue
+                except Exception:
+                    pass
+
+            labels = None
+            hwnd = _find_qq_window()
+            if not hwnd:
+                _publish(_qq, None)
+                tracker = _qq_tracker()
+                time.sleep(1.0)
+                continue
+            if Desktop is None:
+                try:
+                    from pywinauto import Desktop as _Desktop
+                except Exception:
+                    _publish(_qq, None)
+                    time.sleep(5.0)
+                    continue
+                Desktop = _Desktop
+            win = Desktop(backend="uia").window(handle=hwnd)
+            rect = win.rectangle()
+            height = max(1, rect.bottom - rect.top)
+            rows = {}
+            for ctrl in win.descendants(control_type="Text"):
+                try:
+                    text = (ctrl.window_text() or "").strip()
+                    if _parse_clock_label(text) is None:
+                        continue
+                    rr = ctrl.rectangle()
+                    if rr.top < rect.top + 0.6 * height:
+                        continue
+                    row = int((rr.top + rr.bottom) / 12)
+                    rows.setdefault(row, []).append((rr.left, ctrl))
+                except Exception:
+                    continue
+            chosen = None
+            for row in sorted(rows, reverse=True):
+                items = sorted(rows[row], key=lambda item: item[0])
+                if len(items) >= 2:
+                    chosen = (items[0][1], items[-1][1])
+                    break
+            if chosen is None:
+                _publish(_qq, None)
+                tracker = _qq_tracker()
+                time.sleep(1.0)
+                continue
+            labels = list(chosen)
+            tracker = _qq_tracker()
+            time.sleep(0.25)
+        except Exception:
+            labels = None
+            hwnd = 0
+            tracker = _qq_tracker()
+            try:
+                _publish(_qq, None)
+            except Exception:
+                pass
             time.sleep(0.8)

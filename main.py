@@ -2185,8 +2185,9 @@ def _run_probe():
 
     Usage: Melora.exe --probe [output.json]
     No window is created.  The report contains SMTC state plus the KuGou UIA,
-    Kuwo PlayerCore and NetEase read-only engine-clock snapshots, which makes
-    packaged-build regressions visible without attaching a debugger.
+    Kuwo PlayerCore, NetEase read-only engine-clock and QQ window-time
+    snapshots, which makes packaged-build regressions visible without
+    attaching a debugger.
     """
     if "--probe" not in sys.argv:
         return None

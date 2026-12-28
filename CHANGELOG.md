@@ -9,12 +9,17 @@
 - 修复歌词晚到时的对齐：歌词从网络返回后强制按最新播放位置重新对齐；播放进度样本的年龄按完整 2 秒新鲜窗口外推，修复旧实现超过 1.5 秒后最多少算 0.5 秒的问题；暂停后恢复播放也会在首个新鲜样本处立即对齐。
 - 加快亚秒级相位修正：误差修正速度从每秒 1.1 倍提升到每秒 3 倍，残留死区从 80 ms 收紧到 50 ms，避免 API 更新慢时歌词持续落后。
 - 网易云本地采样复用暂停/恢复/拖动跳转识别，位置跳变通过 `seek_seq` 立即传给歌词时钟。新增 `tests/test_lyric_clock.py` 和 `tests/test_netease_clock.py`。
+- QQ、酷狗、酷我同步补齐：QQ 22.22 播放时优先用 SMTC 有效时间轴（实测 `0.181s / 269.009s`，播放状态 `4`、暂停状态 `5`），时间轴缺失时回退到可见窗口的 `mm:ss` 时间标签并继续使用 SMTC 的播放状态；酷狗 20.1.71.28046 改用 UIA 控件类型过滤，看到可见主窗口的“进度” Slider 就采用并优先于无效的 SMTC 时间轴（实测 `131.99 / 220.23`，播放推进）；酷我 9.6.0.0_W1 继续用 PlayerCore 只读位置（实测 `10.3s → 81.88s`，`playing=True`）。
+- 修复多播放器抢会话：原先后台暂停的 QQ SMTC 会遮住正在播放的酷我/网易云等本地时钟。现在正在播放的 SMTC 优先，其次是正在推进的本地时钟和对应播放器窗口；只有暂停的 SMTC 时才会回退到它。本地时钟停止推进后自动交还 SMTC；隐藏到托盘的本地播放器会复用最后一次标题元数据。本地进程发现统一改为 Toolhelp 快照，首次挂载时网易云/酷我约 0.2s、QQ 窗口回退约 1.3s、酷狗 UIA 约 1.6s（原来酷狗首次约 4.5s）。
+- 新增 `tests/test_player_sync.py`，覆盖 QQ 时间标签解析、QQ 缺失时间轴回退、酷狗 UIA 优先以及多播放器选择。
 
 ### English summary
 
 I audited and merged the third-party fullscreen and album-cover fixes: native fullscreen now covers the taskbar, click-through keeps fullscreen, and exiting restores the original window geometry; portrait and square windows keep the cover inside the frame while widescreen placement stays intact.
 
 For lyric timing, Melora now reads NetEase Cloud Music's engine playback clock with a read-only signature scan of `cloudmusic.dll` when SMTC has no usable timeline (verified on 3.1.45.205680). The process is never written to or injected; if the signature is missing, ambiguous or access is denied, the existing window-title and monotonic-clock fallback stays in use. Late lyric responses re-anchor the clock, the full age of a position sample (up to the two-second freshness window) is extrapolated, playback resumes re-anchor immediately, and sub-second phase errors converge faster with a 50 ms deadband. Regression tests cover the display fixes, lyric-clock anchoring and the NetEase fallback.
+
+I also verified the other supported local clocks on this machine: QQ Music 22.22 supplies a valid SMTC position/duration while playing and has a visible time-label fallback if a build omits the timeline; KuGou 20.1.71.28046 exposes its visible progress Slider through UI Automation while its SMTC timeline stays at zero; Kuwo 9.6.0.0_W1 advances through the existing read-only PlayerCore clock. A paused SMTC session left open in another player can no longer hide a local player that is actually playing (for example, QQ paused in the background while Kuwo is playing). Local process discovery now uses a Toolhelp snapshot, cutting first-sample latency for NetEase/Kuwo, QQ and KuGou.
 
 ## v1.0.2 — 2026-12-27
 

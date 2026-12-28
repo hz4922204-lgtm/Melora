@@ -244,6 +244,24 @@ def _poll_once_unlocked(with_art=False):
         best = asyncio.run(go())
     except Exception:
         best = None
+    # A paused SMTC session from one player must not hide a different local
+    # player that is actually playing (e.g. QQ left open while Kuwo is playing).
+    # Only an actively playing SMTC session outranks a playing local clock.
+    local_playing = _playing_local_provider()
+    windows = None
+    smtc_playing = bool(best and best.get("playing")
+                        and (best.get("title") or "").strip())
+    if local_playing and not smtc_playing:
+        windows = _poll_windows_all()
+        chosen = next((win for win in windows
+                       if _provider_for_app(win.get("app")) == local_playing),
+                      None)
+        if chosen is None:
+            # The player may be minimized or hidden to the tray. Reuse its
+            # last metadata while the live local clock keeps the position.
+            chosen = _cached_state_for_provider(local_playing)
+        if chosen is not None:
+            return _enrich_local(chosen)
     if best is not None and best.get("title", "").strip():
         best["sampled_at"] = time.monotonic()
         best["source"] = "smtc"
@@ -251,9 +269,10 @@ def _poll_once_unlocked(with_art=False):
     # Some NetEase/QQ versions expose no SMTC session at all (0 sessions),
     # while their main window title still carries "Song - Artist". This
     # fallback keeps title/artist/lyrics/cover working in that case.
-    win = _poll_windows()
-    if win is not None:
-        return _enrich_local(win)
+    if windows is None:
+        windows = _poll_windows_all()
+    if windows:
+        return _enrich_local(windows[0])
     return {"title": "", "artist": "", "playing": False,
             "pos": 0.0, "pos_age": 0.0, "app": "", "key": "",
             "art": None, "art_key": "", "duration": 0.0,
@@ -265,9 +284,9 @@ def _enrich_local(state):
     """Fill missing timeline/playing data from read-only local probes.
 
     KuGou's SMTC session carries the artwork and song but its timeline can
-    stay at 0:00 forever.  Kuwo often has no SMTC session at all.  A compact
-    probe module supplies a real clock for those two players and leaves all
-    other sessions untouched.
+    stay at 0:00 forever.  Kuwo often has no SMTC session at all.  NetEase
+    may have no usable timeline either.  A compact probe module supplies a
+    real clock for those players and leaves all other sessions untouched.
     """
     global _local_key, _local_key_at
     if not state or not (state.get("title") or "").strip():
@@ -284,7 +303,7 @@ def _enrich_local(state):
     app = str(state.get("app") or "").lower()
     # Avoid attaching the previous track's position during a song switch.
     settled = now - _local_key_at >= 0.7
-    if "kugou" in app and settled and not state.get("timeline_ok"):
+    if "kugou" in app and settled:
         data = player_local.get_kugou_progress(1.2)
         if data and 3.0 <= float(data.get("duration") or 0.0) <= 7200.0:
             state.update(pos=float(data["pos"]),
@@ -319,6 +338,33 @@ def _enrich_local(state):
                     state["playing"] = bool(data.get("playing"))
                 return state
         return state
+    if "qqmusic" in app and settled and not state.get("timeline_ok"):
+        # QQ normally has a complete SMTC timeline while playing.  Some
+        # builds expose only title/play-state there; the visible window still
+        # has "mm:ss / mm:ss" labels, which are enough to fill the clock.
+        data = player_local.get_qq_progress(1.2)
+        if data:
+            try:
+                pos = float(data.get("pos"))
+                duration = float(data.get("duration") or 0.0)
+            except Exception:
+                pos, duration = -1.0, 0.0
+            if (0.0 <= pos <= 24.0 * 3600.0
+                    and 3.0 <= duration <= 7200.0):
+                if state.get("source") == "smtc":
+                    # Keep SMTC's immediate pause/resume flag, but replace
+                    # its missing/useless timeline with the visible times.
+                    state.update(pos=pos, duration=duration, pos_age=0.0,
+                                 sampled_at=float(data["ts"]),
+                                 timeline_ok=True,
+                                 seek_seq=int(data.get("seek_seq") or 0))
+                elif data.get("playing"):
+                    state.update(pos=pos, duration=duration, pos_age=0.0,
+                                 sampled_at=float(data["ts"]),
+                                 timeline_ok=True,
+                                 seek_seq=int(data.get("seek_seq") or 0),
+                                 playing=True, source="local")
+        return state
     if ("kwmusic" in app or "kuwo" in app) and settled:
         data = player_local.get_kuwo_position(1.2)
         if data and 3.0 <= float(data.get("duration") or 0.0) <= 7200.0:
@@ -331,6 +377,77 @@ def _enrich_local(state):
                          playing=bool(data.get("playing")),
                          source="local")
     return state
+
+
+def _provider_for_app(app):
+    """Map a player's process/app id to its local read-only clock provider."""
+    low = (app or "").lower()
+    if "kugou" in low:
+        return "kugou"
+    if "kwmusic" in low or "kuwo" in low:
+        return "kuwo"
+    if "cloudmusic" in low or "netease" in low:
+        return "netease"
+    if "qqmusic" in low:
+        return "qq"
+    return ""
+
+
+def _playing_local_provider():
+    """Return the local provider that is currently advancing, if any."""
+    try:
+        import player_local
+    except Exception:
+        return ""
+    active = []
+    getters = (("netease", player_local.get_netease_position),
+               ("kugou", player_local.get_kugou_progress),
+               ("kuwo", player_local.get_kuwo_position),
+               ("qq", player_local.get_qq_progress))
+    for name, getter in getters:
+        try:
+            data = getter(1.2)
+        except Exception:
+            data = None
+        if not data or not data.get("playing"):
+            continue
+        try:
+            pos = float(data.get("pos"))
+            ts = float(data.get("ts") or 0.0)
+        except Exception:
+            continue
+        if 0.0 <= pos <= 24.0 * 3600.0:
+            active.append((ts, name))
+    if not active:
+        return ""
+    try:
+        current = _provider_for_app(_state.get("app") or "")
+    except Exception:
+        current = ""
+    active.sort(reverse=True)
+    # Keep the current player when two local clocks are both advancing.
+    for _ts, name in active:
+        if name == current:
+            return name
+    return active[0][1]
+
+
+def _cached_state_for_provider(provider):
+    """Reuse the last metadata for a playing local player that has no window."""
+    with _lock:
+        st = dict(_state)
+    if not (st.get("title") or "").strip():
+        return None
+    if _provider_for_app(st.get("app")) != provider:
+        return None
+    st["sampled_at"] = time.monotonic()
+    st["source"] = "local"
+    st["timeline_ok"] = False
+    st["pos"] = 0.0
+    st["pos_age"] = 0.0
+    st["seek_seq"] = 0
+    st["playing"] = True
+    return st
 
 
 _WIN_SUFFIX_RE = re.compile(
@@ -392,14 +509,19 @@ def _parse_window_title(raw):
     return title, ""
 
 
-def _poll_windows():
-    """Metadata fallback from visible music-player window titles."""
+def _poll_windows_all():
+    """All visible music-player window candidates, best first."""
     try:
         import win32gui
         import win32process
-        import psutil
+        import player_local
     except Exception:
-        return None
+        return []
+    try:
+        names = {pid: name for pid, _parent, name
+                 in player_local._toolhelp_process_table()}
+    except Exception:
+        names = {}
     candidates = []
 
     def visit(hwnd, _):
@@ -417,8 +539,9 @@ def _poll_windows():
             _thread, pid = win32process.GetWindowThreadProcessId(hwnd)
             if not pid:
                 return True
-            proc = psutil.Process(pid)
-            name = proc.name()
+            name = names.get(pid)
+            if not name:
+                return True
             score = _player_score(name)
             if score <= 0:
                 return True
@@ -442,18 +565,27 @@ def _poll_windows():
     try:
         win32gui.EnumWindows(visit, None)
     except Exception:
-        return None
+        return []
     if not candidates:
-        return None
+        return []
     candidates.sort(key=lambda c: (-c[0], -len(c[1])))
-    _, title, name, song, artist = candidates[0]
-    if "kugou" in (name or "").lower() and artist:
-        # KuGou's taskbar/minimized title uses "Artist - Title - 酷狗音乐",
-        # the opposite of the title-first convention used by most players.
-        song, artist = artist, song
-    now = time.monotonic()
-    return {"title": song, "artist": artist, "playing": False,
-            "pos": 0.0, "pos_age": 0.0, "app": name,
-            "key": song.strip() + "|" + artist.strip(), "art": None,
-            "art_key": "", "duration": 0.0, "sampled_at": now,
-            "source": "window", "timeline_ok": False, "seek_seq": 0}
+    out = []
+    for _score, title, name, song, artist in candidates:
+        if "kugou" in (name or "").lower() and artist:
+            # KuGou's taskbar/minimized title uses "Artist - Title - 酷狗音乐",
+            # the opposite of the title-first convention used by most players.
+            song, artist = artist, song
+        now = time.monotonic()
+        out.append({"title": song, "artist": artist, "playing": False,
+                    "pos": 0.0, "pos_age": 0.0, "app": name,
+                    "key": song.strip() + "|" + artist.strip(),
+                    "art": None, "art_key": "", "duration": 0.0,
+                    "sampled_at": now, "source": "window",
+                    "timeline_ok": False, "seek_seq": 0})
+    return out
+
+
+def _poll_windows():
+    """Metadata fallback from the best visible music-player window title."""
+    wins = _poll_windows_all()
+    return wins[0] if wins else None
