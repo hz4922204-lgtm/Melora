@@ -6,19 +6,19 @@
 
 ![Melora 演示](docs/demo.gif)
 
-[演示视频（1080p）](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.2/Melora-demo-1080p.mp4) · [竖屏 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.2/Melora-demo-vertical-1080x1920.mp4)。视频使用原创合成演示音轨《星尘引力》和原创封面。
+[演示视频（1080p）](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.1.0/Melora-demo-1080p.mp4) · [竖屏 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.1.0/Melora-demo-vertical-1080x1920.mp4)。视频使用原创合成演示音轨《星尘引力》和原创封面。
 
 ## 当前版本状态
 
-**v1.0.2 · 2026-12-27 · 可用**
+**v1.1.0 · 2026-12-28 · 可用**
 
 - 平台：面向 Windows 10 / 11 64 位；我在 Windows 10 22H2（Build 19045）上实测。
 - 下载：[GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest)。
-- 这一版我新增了原生 C/OpenMP 构帧器和向量化音频分析，默认用 3 个工作线程稳定帧率，加了单实例保护和更稳的启动轮询；OpenGL 星河画面、着色器、粒子数量、动画曲线和 UI 布局保持不变。
+- 这一版我合并并验证了全屏和竖屏封面修复，重做了歌词时钟在晚到歌词、暂停后恢复和跳转时的重新对齐，补上网易云、QQ 音乐、酷狗和酷我的本地进度兜底，还修了 QQ 在后台暂停时会抢走正在播放的其它播放器的问题。画面公式、着色器、粒子数量和 HUD/UI 布局没有改；窄窗口里的专辑封面位置和尺寸按显示修复调整。
 - 支持播放器：网易云音乐、QQ 音乐、酷狗音乐、酷我音乐、Spotify、Apple Music、Amazon Music，以及其他提供 SMTC 的播放器。
-- 我实际测过：网易云音乐 3.1.45.205680（包括在 SMTC 时间轴不可用的版本上用只读引擎时钟同步）、QQ 音乐 22.22、酷狗 20.1.71、酷我 9.6.0.0_W1；酷我验证了暂停/恢复、播放中拖动进度条和本地文件。
+- 我实际测过：网易云音乐 3.1.45.205680（SMTC 时间轴不可用，使用只读引擎时钟）、QQ 音乐 22.22（SMTC 播放/暂停）、酷狗音乐 20.1.71.28046（UIA 进度条播放/暂停）、酷我音乐 9.6.0.0_W1（PlayerCore 只读位置）。晚到歌词、暂停/恢复和跳转后的重新对齐另有自动化测试覆盖。
 - Spotify、Amazon Music、Apple Music：我已安装并接入，实际播放需要登录对应账号；我目前没有拿到登录后的播放实测数据。
-- 已知限制：酷我 9.6.0.0 在暂停时拖动进度条，PlayerCore 的新位置要等恢复播放才更新；酷狗最小化时 UIA 不暴露滑块，恢复窗口后重新校准；我还没有做代码签名；我还没有在 Windows 11 上单独测试。
+- 已知限制：网易云的只读时钟依赖 3.1.45.205680 这一版的写入特征，客户端升级后可能失效并自动回退；QQ 的窗口时间标签回退是秒级且需要可见窗口；酷狗最小化时 UIA 不暴露滑块，恢复窗口后重新校准；酷我 9.6.0.0 在暂停时拖动进度条，PlayerCore 的新位置要等恢复播放才更新；我还没有做代码签名。显示修复我在 Windows 10 1920×1080 上实测过；Windows 11 单屏 150% 的验证是合并前的记录，我没有在 Windows 11 上单独复测。
 
 完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -37,7 +37,7 @@
 ## 运行环境
 
 - Windows 10 或 Windows 11，64 位。
-- 我的测试环境：Windows 10 22H2（Build 19045）、Python 3.12.8。Windows 11 我还没有单独测试；程序只使用两套系统共有的 SMTC、WASAPI loopback 和 Qt 接口，并保留窗口标题回退。
+- 我的测试环境：Windows 10 22H2（Build 19045）、Python 3.12.8。显示修复另有一份合并前的 Windows 11 单屏 150% 验证记录，我没有在 Windows 11 上单独复测；程序保留 SMTC、WASAPI loopback、Qt 和窗口标题回退。
 - 需要可用的 OpenGL 驱动；OpenGL 启动失败时显示错误提示。
 - 依赖见 `requirements.txt`。测试版本：PyQt6 6.11.0、numpy 2.5.3、Pillow 12.3.0、psutil 7.2.2、SoundCard 0.4.6、pywin32 312、winsdk 1.0.0b10、pywinauto 0.6.9。
 

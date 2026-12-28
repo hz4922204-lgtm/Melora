@@ -2,7 +2,7 @@
 
 [简体中文说明](../README.zh-CN.md) · [English](#english) · [更新记录](../CHANGELOG.md)
 
-这两项修改以 v1.0.2 为基础。源码包含修改，原有的 v1.0.2 安装包和演示文件保持原样。首次使用请按项目 README 安装依赖，然后双击 `启动.bat`。
+我把这两项修改放进了 v1.1.0。下面保留修改内容和复测步骤；首次从源码运行请按项目 README 安装依赖，然后双击 `启动.bat`。
 
 ## 修复内容
 
@@ -30,13 +30,14 @@ py -3.12 native/verify_native.py
 
 ## 验证范围
 
-- Windows 11 单屏，2560 × 1600，缩放 150%。全屏、穿透开关和退出后的窗口还原通过实测。版式对照使用 1080 × 1920、1080 × 1080、1280 × 720 三组 OpenGL 画面。
-- 三项显示回归测试、六项音频分层自检及原生构帧一致性检查通过。尚未在 Windows 10 或混合缩放的多屏环境中复测这两项修改。
-- 修改集中在 `main.py` 和 `gl_viz.py`，测试见 `tests/test_display.py`。音频采集、歌词时钟、播放器匹配、用户配置和原生 DLL 保持不变。
+- 合并前的 Windows 11 单屏、2560 × 1600、缩放 150% 验证记录覆盖了全屏、穿透开关和退出后的窗口还原；版式对照使用 1080 × 1920、1080 × 1080、1280 × 720 三组 OpenGL 画面。
+- 我在 Windows 10 22H2、1920 × 1080 单屏上补测：全屏窗口覆盖整个屏幕（含任务栏），锁定/解锁穿透后仍为全屏，退出后恢复原来的位置和大小。
+- 三项显示回归测试、六项音频分层自检及原生构帧一致性检查通过；v1.1.0 的完整测试共 23 项。尚未在混合缩放的多屏环境中复测这两项修改。
+- 显示修复只改动 `main.py` 和 `gl_viz.py`，测试见 `tests/test_display.py`；同版本的音频采集、歌词时钟、播放器匹配和用户配置改动见 [更新记录](../CHANGELOG.md)。
 
 ## English
 
-This source update is based on v1.0.2. It leaves the existing release downloads intact. See the [main README](../README.md) for setup.
+These fixes are included in Melora v1.1.0. See the [main README](../README.md) for setup.
 
 1. Play a track with artwork and open Melora. Select `FULL` and verify that the window covers the taskbar.
 2. Press `Ctrl+Alt+L` twice. Fullscreen should survive both changes. Press `Esc` while unlocked or select `WIN` to restore the original window.

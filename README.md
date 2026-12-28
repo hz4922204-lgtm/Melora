@@ -6,19 +6,19 @@ A Windows desktop music visualizer I built. It captures system output, reads the
 
 ![Melora demo](docs/demo.gif)
 
-[Demo video (1080p)](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.2/Melora-demo-1080p.mp4) · [Vertical 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.0.2/Melora-demo-vertical-1080x1920.mp4). The demo uses an original synthetic track and original cover artwork.
+[Demo video (1080p)](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.1.0/Melora-demo-1080p.mp4) · [Vertical 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.1.0/Melora-demo-vertical-1080x1920.mp4). The demo uses an original synthetic track and original cover artwork.
 
 ## Current status
 
-**v1.0.2 · 2026-12-27 · Available**
+**v1.1.0 · 2026-12-28 · Available**
 
 - Platform: targets Windows 10 / 11 64-bit; I tested it on Windows 10 22H2 (Build 19045).
 - Download: [GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest).
-- What I changed in this release: I added a native C/OpenMP galaxy frame builder, vectorized the audio analysis, limited the native builder to three workers by default for stable frame pacing, added a single-instance guard, and made startup polling more robust. The OpenGL-only visuals, shaders, particle counts, animation curves and UI layout stay unchanged.
+- What I changed in this release: I merged and verified the fullscreen and portrait-cover fixes, reworked the lyric clock so late lyrics, paused/resumed playback and seeks re-anchor quickly, added local clock fallbacks for NetEase, QQ Music, Kugou and Kuwo, and fixed a paused QQ Music session hiding another player that was actually playing. The render formulas, shaders, particle counts, animation curves and HUD/UI layout stay unchanged; the cover position and size now follow the narrow-window fix.
 - Players I support: NetEase Cloud Music, QQ Music, Kugou, Kuwo, Spotify, Apple Music, Amazon Music and any other player that publishes SMTC.
-- What I have actually tested: NetEase Cloud Music 3.1.45.205680 (including the read-only engine clock on a build with no usable SMTC timeline), QQ Music 22.22, Kugou 20.1.71 and Kuwo 9.6.0.0_W1; for Kuwo I tested pause/resume, seeking during playback and local files.
+- What I have actually tested: NetEase Cloud Music 3.1.45.205680 (read-only engine clock on a build with no usable SMTC timeline), QQ Music 22.22 (SMTC playback and pause), Kugou 20.1.71.28046 (UIA progress slider playback and pause) and Kuwo 9.6.0.0_W1 (PlayerCore read-only position). Late-lyric, pause/resume and seek re-anchoring are covered by regression tests.
 - Spotify, Amazon Music and Apple Music: I installed and wired them up, but real playback requires signing in to each account; I do not have post-login playback results yet.
-- Limits I know about: Kuwo 9.6.0.0 writes a paused seek to PlayerCore only when playback resumes; KuGou's UIA slider disappears while minimized and re-syncs when the window returns; my builds are unsigned; I have not tested Windows 11 separately.
+- Limits I know about: NetEase's read-only clock depends on the signature of the tested 3.1.45.205680 build and falls back if the client changes; QQ's window-time fallback is second-resolution and needs a visible window; KuGou's UIA slider disappears while minimized and re-syncs when the window returns; Kuwo 9.6.0.0 writes a paused seek to PlayerCore only when playback resumes; my builds are unsigned. I verified the display fixes on Windows 10 1920x1080; the pre-merge Windows 11 single-display check is recorded in the fix notes, and I have not re-tested Windows 11 myself.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full change list.
 
@@ -37,7 +37,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full change list.
 ## Requirements
 
 - Windows 10 or Windows 11, 64-bit.
-- I tested this on Windows 10 22H2 (Build 19045) with Python 3.12.8. I have not tested Windows 11 separately; Melora only uses SMTC, WASAPI loopback and Qt APIs present on both systems, and keeps the window-title fallback.
+- I tested this on Windows 10 22H2 (Build 19045) with Python 3.12.8. The pre-merge display check also covered one Windows 11 display at 150% scaling; I have not re-tested Windows 11 myself. Melora keeps SMTC, WASAPI loopback, Qt and window-title fallbacks.
 - A working OpenGL driver. Melora shows an error screen if OpenGL cannot start.
 - Dependencies are listed in `requirements.txt`. Tested versions: PyQt6 6.11.0, numpy 2.5.3, Pillow 12.3.0, psutil 7.2.2, SoundCard 0.4.6, pywin32 312, winsdk 1.0.0b10, pywinauto 0.6.9.
 
