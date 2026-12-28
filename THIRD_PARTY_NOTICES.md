@@ -32,6 +32,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## NetEase playback-time signature reference
+
+Melora's read-only NetEase engine-clock reader was informed by the publicly
+documented x86-64 instruction signature and reverse-engineering notes in
+[extrant/163MusicMemLyrics](https://github.com/extrant/163MusicMemLyrics).
+That repository does not include a license file. No source files from it are
+bundled or copied; the documented instruction signature was re-verified
+against the installed NetEase Cloud Music 3.1.45.205680 build, and Melora's
+Python implementation in `player_local.py` was written for this project. The
+reader opens the player process with read-only access, never writes to it and
+never injects code.
+
 ## Inno Setup
 
 The Windows installer is compiled with Inno Setup 6.7.4.

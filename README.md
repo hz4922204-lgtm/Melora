@@ -16,7 +16,7 @@ A Windows desktop music visualizer I built. It captures system output, reads the
 - Download: [GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest).
 - What I changed in this release: I added a native C/OpenMP galaxy frame builder, vectorized the audio analysis, limited the native builder to three workers by default for stable frame pacing, added a single-instance guard, and made startup polling more robust. The OpenGL-only visuals, shaders, particle counts, animation curves and UI layout stay unchanged.
 - Players I support: NetEase Cloud Music, QQ Music, Kugou, Kuwo, Spotify, Apple Music, Amazon Music and any other player that publishes SMTC.
-- What I have actually tested: NetEase Cloud Music 3.1.45, QQ Music 22.22, Kugou 20.1.71 and Kuwo 9.6.0.0_W1; for Kuwo I tested pause/resume, seeking during playback and local files.
+- What I have actually tested: NetEase Cloud Music 3.1.45.205680 (including the read-only engine clock on a build with no usable SMTC timeline), QQ Music 22.22, Kugou 20.1.71 and Kuwo 9.6.0.0_W1; for Kuwo I tested pause/resume, seeking during playback and local files.
 - Spotify, Amazon Music and Apple Music: I installed and wired them up, but real playback requires signing in to each account; I do not have post-login playback results yet.
 - Limits I know about: Kuwo 9.6.0.0 writes a paused seek to PlayerCore only when playback resumes; KuGou's UIA slider disappears while minimized and re-syncs when the window returns; my builds are unsigned; I have not tested Windows 11 separately.
 
@@ -31,7 +31,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full change list.
 - Synced lyric HUD with per-word progress when YRC, KRC or TTML timing is available.
 - Strict matching by title, artist, version marker and duration, cached locally.
 - Lyric sources: NetEase Cloud Music, Kugou, Kuwo, QQ Music, LRCLIB, Spotify, Apple Music and Amazon Music.
-- Local fallbacks for players with incomplete media sessions: a read-only KuGou UI Automation clock and a version-gated Kuwo PlayerCore reader. The local samplers detect pauses/resumes and seek jumps, and issue an explicit sequence number so the lyric clock re-anchors immediately after a seek.
+- Local fallbacks for players with incomplete media sessions: a read-only KuGou UI Automation clock, a version-gated Kuwo PlayerCore reader and a read-only NetEase engine-clock reader (signature scan of `cloudmusic.dll`; no writes or injection). The local samplers detect pauses/resumes and seek jumps, and issue an explicit sequence number so the lyric clock re-anchors immediately after a seek.
 - Settings panel: channel gains, presets, output device, low-power mode, lyric-source switches, live source tests and token import.
 
 ## Requirements
@@ -119,7 +119,7 @@ Third-party endpoints change with region and time; the source test shows the act
 
 ### Cover art and player metadata
 
-Playback metadata comes from the Windows media session (SMTC) for any player that publishes one, with the window-title fallback for players that do not. No player-specific SDK is required for reading the current title, artist, position or duration. SMTC playback status reflects pause/resume directly. The local KuGou and Kuwo samplers infer pause, resume and seek jumps from position changes and pass a seek sequence number to the lyric clock, which re-anchors immediately. Kuwo 9.6.0.0 does not publish a paused seek position in PlayerCore until playback resumes, so that seek is applied on resume.
+Playback metadata comes from the Windows media session (SMTC) for any player that publishes one, with the window-title fallback for players that do not. NetEase Cloud Music 3.1.45.205680 does not expose a usable SMTC timeline on this machine, so Melora reads its engine playback clock from `cloudmusic.dll` with a unique signature and read-only memory access; this is also the fallback when a minimal NetEase SMTC session omits the timeline. No player-specific SDK is required for reading the current title, artist, position or duration. SMTC playback status reflects pause/resume directly. The local KuGou, Kuwo and NetEase samplers infer pause, resume and seek jumps from position changes and pass a seek sequence number to the lyric clock, which re-anchors immediately. Kuwo 9.6.0.0 does not publish a paused seek position in PlayerCore until playback resumes, so that seek is applied on resume.
 
 Cover art is handled separately: the player's own SMTC thumbnail is used first; if it is absent, NetEase, QQ Music, Kugou, Kuwo, the iTunes catalogue and Deezer are queried in parallel. Kugou uses the search result's `union_cover`, Kuwo uses its `artistpicserver` endpoint, and all covers are downloaded in the background. A generated sleeve is shown immediately and replaced when a real cover arrives.
 
@@ -165,6 +165,7 @@ widgets.py          top bar
 tuner.py            settings panel
 i18n.py             Chinese/English UI selection
 layer_selfcheck.py  offline synthetic checks
+tests/              display, lyric-clock and NetEase fallback regression tests
 启动.bat             source launcher for the OpenGL galaxy
 launch.vbs          console-free launcher used by shortcuts
 installer/          Inno Setup installer script and build script

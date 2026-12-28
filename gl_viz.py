@@ -359,6 +359,20 @@ GL_DEPTH_TEST = 0x0B71
 GL_CULL_FACE = 0x0B44
 
 
+def _cover_layout(w, h, bass, t):
+    """Return the cover's center and half-size in logical pixels."""
+    pulse = 1.0 + 0.008 * bass
+    drift = 3.0 * math.sin(t * 0.31)
+    if w / h > 1.45:
+        # Preserve the widescreen layout, allowing for tilt near the edge.
+        radius = min(h * 0.235, w * 0.148)
+        return w * 0.840, h * 0.410 + drift, radius * pulse
+    # On narrower displays the galaxy is centered. Move the artwork
+    # above its right arm and leave the lyric area at the bottom clear.
+    radius = min(w, h) * 0.115
+    return w * 0.840, h * 0.155 + drift, radius * pulse
+
+
 def _mix(a, b, k):
     return a * (1.0 - k) + b * k
 
@@ -1010,9 +1024,7 @@ class GLViz(QOpenGLWidget):
         if not self._cover_ready or not self._tex_cover:
             return
         gl = self._glf
-        R = min(w, h) * 0.235 * (1.0 + 0.008 * self._bass_s)
-        cx_px = w * 0.840
-        cy_px = h * 0.410 + 3.0 * math.sin(self._t * 0.31)
+        cx_px, cy_px, R = _cover_layout(w, h, self._bass_s, self._t)
         cx = (cx_px - w / 2.0) / (w / 2.0)
         cy = (h / 2.0 - cy_px) / (h / 2.0)
         hx = R / (w / 2.0)

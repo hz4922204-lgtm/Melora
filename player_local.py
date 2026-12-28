@@ -11,6 +11,13 @@ the exported GetPlayerCore gives the singleton whose RID/duration/position
 fields are read with ReadProcessMemory.  The read is version-gated and
 fails closed.  No process is modified and no player controls are invoked.
 
+NetEase Cloud Music 3.x can publish a minimal SMTC session without a usable
+timeline (the installed 3.1.45.205680 build exposes no session at all until
+it is playing, and window-title fallback has no position).  A read-only
+signature scan of cloudmusic.dll locates the engine playback-time variable;
+the process is opened only with PROCESS_VM_READ.  Signature failures fall
+back to the window-title / monotonic clock path.
+
 Kuwo's PlayerCore layout and version gate were adapted from the MIT-licensed
 VTB-LINK/Metabox-Nexus-PlayerCap project; this module is a read-only Python
 reimplementation.  See docs/API.md for the source and optional CDP notes.
@@ -21,6 +28,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wt
+import math
 import struct
 import threading
 import time
@@ -32,6 +40,7 @@ _start_lock = threading.Lock()
 _data_lock = threading.Lock()
 _kugou: Dict[str, Any] = {}
 _kuwo: Dict[str, Any] = {}
+_netease: Dict[str, Any] = {}
 
 
 def start() -> None:
@@ -41,7 +50,8 @@ def start() -> None:
             return
         _started = True
         for target, name in ((_kugou_loop, "kugou-uia"),
-                             (_kuwo_loop, "kuwo-core")):
+                             (_kuwo_loop, "kuwo-core"),
+                             (_netease_loop, "netease-mem")):
             threading.Thread(target=target, daemon=True, name=name).start()
 
 
@@ -79,10 +89,17 @@ def get_kuwo_position(max_age: float = 1.5) -> Optional[dict]:
     return _fresh(_kuwo, max_age)
 
 
+def get_netease_position(max_age: float = 1.5) -> Optional[dict]:
+    """Current position/playing from NetEase's read-only engine clock."""
+    start()
+    return _fresh(_netease, max_age)
+
+
 def snapshot() -> Dict[str, Optional[dict]]:
     """Diagnostic view used by the verification harness."""
     return {"kugou": get_kugou_progress(10.0),
-            "kuwo": get_kuwo_position(10.0)}
+            "kuwo": get_kuwo_position(10.0),
+            "netease": get_netease_position(10.0)}
 
 
 class _PlaybackTracker:
@@ -600,4 +617,281 @@ def _kuwo_loop() -> None:
         except Exception:
             core.close()
             _publish(_kuwo, None)
+            time.sleep(0.8)
+
+
+# ----------------------------------------------------------------- NetEase ---
+_NCM_MODULE = "cloudmusic.dll"
+# Writer of the engine playback-time double, verified against the installed
+# NetEase Cloud Music 3.1.45.205680 (x64).  The four-byte RIP displacements
+# are wildcards; the scan must match exactly once or the fallback is disabled.
+_NCM_AOB = bytes.fromhex(
+    "66 0F 2E 15 00 00 00 00 7A 06 0F 84 C9 00 00 00 "
+    "F2 0F 11 3D 00 00 00 00 F2 0F 11 35 00 00 00 00")
+_NCM_AOB_MASK = "xxxx????xxxxxxxxxxxx????xxxx????"
+_NCM_WRITE_OFFSET = 16
+_NCM_INSTRUCTION_SIZE = 8
+_NCM_MAX_POSITION = 24.0 * 3600.0
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_TH32CS_SNAPMODULE = 0x18
+_TH32CS_SNAPPROCESS = 0x2
+
+
+class _ModuleEntry32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wt.DWORD), ("th32ModuleID", wt.DWORD),
+        ("th32ProcessID", wt.DWORD), ("GlblcntUsage", wt.DWORD),
+        ("ProccntUsage", wt.DWORD), ("modBaseAddr", ctypes.c_void_p),
+        ("modBaseSize", wt.DWORD), ("hModule", wt.HMODULE),
+        ("szModule", wt.WCHAR * 256), ("szExePath", wt.WCHAR * 260),
+    ]
+
+
+class _ProcessEntry32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wt.DWORD), ("cntUsage", wt.DWORD),
+        ("th32ProcessID", wt.DWORD), ("th32DefaultHeapID", ctypes.c_void_p),
+        ("th32ModuleID", wt.DWORD), ("cntThreads", wt.DWORD),
+        ("th32ParentProcessID", wt.DWORD), ("pcPriClassBase", wt.LONG),
+        ("dwFlags", wt.DWORD), ("szExeFile", wt.WCHAR * 260),
+    ]
+
+
+def _scan_netease_signature(data: bytes) -> Optional[int]:
+    """Return the unique offset of the playback-time writer, else None."""
+    if len(data) < len(_NCM_AOB):
+        return None
+    hits = []
+    anchor = _NCM_AOB[:4]
+    start = 0
+    while len(hits) <= 1:
+        idx = data.find(anchor, start)
+        if idx < 0 or idx + len(_NCM_AOB) > len(data):
+            break
+        ok = True
+        for j, flag in enumerate(_NCM_AOB_MASK):
+            if flag == "x" and data[idx + j] != _NCM_AOB[j]:
+                ok = False
+                break
+        if ok:
+            hits.append(idx)
+        start = idx + 1
+    return hits[0] if len(hits) == 1 else None
+
+
+def _resolve_netease_target(base: int, data: bytes, offset: int) -> int:
+    """Resolve the RIP-relative ``movsd`` target inside cloudmusic.dll."""
+    ins = offset + _NCM_WRITE_OFFSET
+    if ins < 0 or ins + _NCM_INSTRUCTION_SIZE > len(data):
+        raise ValueError("instruction out of range")
+    if data[ins:ins + 4] != b"\xF2\x0F\x11\x3D":
+        raise ValueError("unexpected writer instruction")
+    disp = struct.unpack_from("<i", data, ins + 4)[0]
+    return base + ins + _NCM_INSTRUCTION_SIZE + disp
+
+
+def _valid_netease_position(value: float) -> bool:
+    return math.isfinite(value) and 0.0 <= value <= _NCM_MAX_POSITION
+
+
+class _NcmTimeline:
+    """One read-only binding to the NetEase engine playback-time double."""
+
+    def __init__(self):
+        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.kernel.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+        self.kernel.OpenProcess.restype = wt.HANDLE
+        self.kernel.ReadProcessMemory.argtypes = [
+            wt.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
+        self.kernel.ReadProcessMemory.restype = wt.BOOL
+        self.kernel.CloseHandle.argtypes = [wt.HANDLE]
+        self.kernel.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
+        self.kernel.CreateToolhelp32Snapshot.restype = wt.HANDLE
+        self.kernel.Process32FirstW.argtypes = [
+            wt.HANDLE, ctypes.POINTER(_ProcessEntry32W)]
+        self.kernel.Process32FirstW.restype = wt.BOOL
+        self.kernel.Process32NextW.argtypes = [
+            wt.HANDLE, ctypes.POINTER(_ProcessEntry32W)]
+        self.kernel.Process32NextW.restype = wt.BOOL
+        self.kernel.Module32FirstW.argtypes = [
+            wt.HANDLE, ctypes.POINTER(_ModuleEntry32W)]
+        self.kernel.Module32FirstW.restype = wt.BOOL
+        self.kernel.Module32NextW.argtypes = [
+            wt.HANDLE, ctypes.POINTER(_ModuleEntry32W)]
+        self.kernel.Module32NextW.restype = wt.BOOL
+        self.handle = 0
+        self.pid = 0
+        self.base = 0
+        self.size = 0
+        self.timeline = 0
+        self.read_failed = False
+
+    def _find_module(self, pid: int):
+        snap = self.kernel.CreateToolhelp32Snapshot(_TH32CS_SNAPMODULE, pid)
+        if not snap:
+            return None
+        try:
+            entry = _ModuleEntry32W()
+            entry.dwSize = ctypes.sizeof(entry)
+            ok = self.kernel.Module32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                if (entry.szModule or "").lower() == _NCM_MODULE:
+                    return (int(entry.modBaseAddr or 0),
+                            int(entry.modBaseSize or 0))
+                ok = self.kernel.Module32NextW(snap, ctypes.byref(entry))
+            return None
+        finally:
+            self.kernel.CloseHandle(snap)
+
+    def _cloudmusic_processes(self):
+        """Return (pid, parent_pid) for cloudmusic.exe without psutil."""
+        snap = self.kernel.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
+        if not snap:
+            return []
+        out = []
+        try:
+            entry = _ProcessEntry32W()
+            entry.dwSize = ctypes.sizeof(entry)
+            ok = self.kernel.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                if (entry.szExeFile or "").lower() == "cloudmusic.exe":
+                    out.append((int(entry.th32ProcessID),
+                                int(entry.th32ParentProcessID)))
+                ok = self.kernel.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            self.kernel.CloseHandle(snap)
+        return out
+
+    def _read_with(self, handle, addr: int, n: int) -> bytes:
+        if not handle or n <= 0:
+            raise OSError("no handle")
+        out = ctypes.create_string_buffer(n)
+        got = ctypes.c_size_t()
+        if not self.kernel.ReadProcessMemory(
+                handle, ctypes.c_void_p(addr), out, n,
+                ctypes.byref(got)):
+            raise OSError(ctypes.get_last_error())
+        if got.value != n:
+            raise OSError("short read")
+        return out.raw
+
+    def _read(self, addr: int, n: int) -> bytes:
+        return self._read_with(self.handle, addr, n)
+
+    def _open_pid(self, pid: int) -> bool:
+        module = self._find_module(pid)
+        if not module:
+            return False
+        base, size = module
+        if not (1024 * 1024 <= size <= 256 * 1024 * 1024):
+            return False
+        handle = self.kernel.OpenProcess(
+            _PROCESS_QUERY_LIMITED_INFORMATION | _PROCESS_VM_READ,
+            False, pid)
+        if not handle:
+            return False
+        try:
+            data = self._read_with(handle, base, size)
+            offset = _scan_netease_signature(data)
+            if offset is None:
+                raise ValueError("signature not unique")
+            target = _resolve_netease_target(base, data, offset)
+            if not (base <= target <= base + size - 8):
+                raise ValueError("target outside cloudmusic.dll")
+            # Reading the target also verifies that the address is accessible.
+            # The value may be a -1 sentinel while no track is loaded; keep the
+            # binding and let sample() report that state instead of rescanning.
+            self._read_with(handle, target, 8)
+        except Exception:
+            self.kernel.CloseHandle(handle)
+            return False
+        self.handle = handle
+        self.pid = pid
+        self.base = base
+        self.size = size
+        self.timeline = target
+        return True
+
+    def open(self) -> bool:
+        self.close()
+        procs = self._cloudmusic_processes()
+        all_pids = {pid for pid, _parent in procs}
+        # The main process owns the engine clock.  Renderer/GPU children are
+        # parented by it and load their own -1 copy of the variable; try them
+        # last in case the parent chain is unavailable.
+        mains = [pid for pid, parent in procs if parent not in all_pids]
+        other = [pid for pid, _parent in procs if pid not in mains]
+        for pid in mains + other:
+            if self._open_pid(pid):
+                return True
+        return False
+
+    def close(self) -> None:
+        if self.handle:
+            try:
+                self.kernel.CloseHandle(self.handle)
+            except Exception:
+                pass
+        self.handle = 0
+        self.pid = 0
+        self.base = 0
+        self.size = 0
+        self.timeline = 0
+        self.read_failed = False
+
+    def sample(self) -> Optional[float]:
+        if not self.handle or not self.timeline:
+            return None
+        self.read_failed = False
+        try:
+            raw = self._read(self.timeline, 8)
+            value = struct.unpack("<d", raw)[0]
+        except Exception:
+            self.read_failed = True
+            return None
+        return float(value) if _valid_netease_position(value) else None
+
+
+def _netease_loop() -> None:
+    reader = _NcmTimeline()
+    tracker = _PlaybackTracker()
+    misses = 0
+    while True:
+        try:
+            if not reader.handle:
+                if not reader.open():
+                    _publish(_netease, None)
+                    tracker = _PlaybackTracker()
+                    time.sleep(1.0)
+                    continue
+                tracker = _PlaybackTracker()
+            pos = reader.sample()
+            if pos is None:
+                if reader.read_failed:
+                    misses += 1
+                    if misses >= 25:
+                        reader.close()
+                        _publish(_netease, None)
+                        tracker = _PlaybackTracker()
+                        misses = 0
+                else:
+                    misses = 0
+                time.sleep(0.15)
+                continue
+            misses = 0
+            now = time.monotonic()
+            playing, seek_seq = tracker.update(
+                pos, ("netease", reader.pid), now)
+            _publish(_netease, {
+                "pos": pos,
+                "playing": bool(playing),
+                "seek_seq": seek_seq,
+                "pid": reader.pid,
+            })
+            time.sleep(0.15)
+        except Exception:
+            reader.close()
+            _publish(_netease, None)
+            tracker = _PlaybackTracker()
             time.sleep(0.8)

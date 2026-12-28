@@ -631,17 +631,9 @@ class VizWindow(QMainWindow):
         if self.bar is not None and hasattr(self.bar, "set_fullscreen"):
             self.bar.set_fullscreen(True)
         self._fs_geometry = (self.x(), self.y(), self.width(), self.height())
-        try:
-            screen = self.screen().availableGeometry()
-        except Exception:
-            from PyQt6.QtGui import QGuiApplication
-            screen = QGuiApplication.primaryScreen().availableGeometry()
-        try:
-            self.showNormal()
-        except Exception:
-            pass
-        self.setGeometry(screen.left(), screen.top(),
-                         screen.width(), screen.height())
+        # The desktop work area excludes the taskbar. Let Qt enter the
+        # native fullscreen state on the window's current monitor instead.
+        self.showFullScreen()
         self.raise_()
         self.activateWindow()
         if self.hud is not None:
@@ -714,10 +706,8 @@ class VizWindow(QMainWindow):
                 flags &= ~Qt.WindowType.WindowTransparentForInput
             self.setWindowFlags(flags)
             if self._is_fullscreen:
-                self.showNormal()
-                scr = self.screen().availableGeometry()
-                self.setGeometry(scr.left(), scr.top(),
-                                 scr.width(), scr.height())
+                # Changing input transparency can recreate the window.
+                self.showFullScreen()
                 if self.hud is not None:
                     self.hud.show()
                     self._place_hud()
@@ -1052,6 +1042,10 @@ class VizWindow(QMainWindow):
         self._lyric_words = [w for _t, _text, w in clean]
         self._lyric_times = [t for t, _ in self._lyrics]
         self._lyric_idx = -2
+        # Network lyric lookups can finish several seconds into the song.
+        # Force the next tick to re-anchor the clock to the freshest player
+        # position instead of letting an old/pre-fetch clock phase drift.
+        self._clock_anchored = False
         if resolved:
             t, a = resolved
             if t:
@@ -1245,6 +1239,142 @@ class VizWindow(QMainWindow):
                 envelope, brightness, bass_slow, low_transient,
                 high_transient, mid_transient)
 
+    def _advance_lyric_clock(self, st, now, dt, sounding):
+        """Advance the lyric clock from one player snapshot.
+
+        Kept separate from the audio/render tick so these timing rules can be
+        exercised deterministically by tests.  Between samples the clock is
+        monotonic; fresh authoritative positions re-anchor it, and samples
+        older than two seconds are ignored until the next poll.
+        """
+        self._media_playing = bool(st.get("playing"))
+        try:
+            pos_raw = float(st.get("pos") or 0.0)
+            pos_age = max(0.0, float(st.get("pos_age") or 0.0))
+            sampled_at = float(st.get("sampled_at") or 0.0)
+        except Exception:
+            pos_raw, pos_age, sampled_at = 0.0, 0.0, 0.0
+        if sounding:
+            self._sound_hold_until = now + 2.0
+        source = str(st.get("source") or "")
+        trusted_clock = source in ("smtc", "local") and sampled_at > 0
+        if trusted_clock:
+            # An authoritative timeline/state is present: other apps making
+            # sound must not advance the lyric clock while music is paused.
+            playing = self._media_playing
+        else:
+            # Window-title fallback has no playback flag.  Bridge short quiet
+            # gaps so soft interludes do not freeze the lyric clock.
+            playing = sounding or now < self._sound_hold_until
+
+        sample_age = max(0.0, now - sampled_at) if sampled_at > 0 else 0.0
+        stale = pos_age > 20.0
+        sample_fresh = sampled_at > 0 and sample_age <= 2.0
+        # Some players (notably KuGou) expose a playing SMTC session and
+        # artwork but leave its timeline at 0:00/0:00.  Treating that as a
+        # live position pins the lyric clock to 0 and repeatedly selects the
+        # first line.  Only anchor to a timeline marked usable.
+        timeline_ok = bool(st.get("timeline_ok"))
+        try:
+            seek_seq = int(st.get("seek_seq") or 0)
+        except Exception:
+            seek_seq = 0
+        explicit_seek = (trusted_clock and timeline_ok and seek_seq > 0
+                         and seek_seq != self._seek_seq)
+        position_live = (playing and trusted_clock
+                         and bool(self._media_playing)
+                         and sample_fresh and not stale and timeline_ok)
+        # Extrapolate the sample's full age within the freshness window.
+        # Capping it at 1.5 s while still accepting 2 s old samples made the
+        # live target lag by up to half a second when a player API poll was
+        # slow, which is exactly when a late lyric fetch needs to re-anchor.
+        live = pos_raw + pos_age + sample_age
+
+        if self._media_key:
+            if playing:
+                # Position is anchored to monotonic wall time, not summed
+                # frame dt.  A slow paint frame can never make lyrics run
+                # slow or stretch an instrumental interlude.
+                if not self._clock_running or self._clock_at is None:
+                    self._clock_base = self._pos_sec
+                    self._clock_at = now
+                    self._clock_running = True
+                self._pos_sec = self._clock_base + (now - self._clock_at)
+                if position_live:
+                    if not self._clock_anchored or not self._was_playing:
+                        # App started mid-song, the clock source just became
+                        # available, playback just resumed, or new lyrics
+                        # arrived after the fetch delay: snap to the freshest
+                        # absolute position instead of slewing from an old
+                        # paused/pre-fetch anchor.
+                        self._pos_sec = live
+                        self._clock_base = live
+                        self._clock_at = now
+                        self._clock_anchored = True
+                        self._jump_streak = 0
+                        self._jump_dir = 0.0
+                    elif explicit_seek:
+                        # The local probe saw a position step that normal
+                        # playback cannot explain (seek bar drag/jump).  The
+                        # sample is already fresh, so re-anchor immediately
+                        # instead of waiting for two polls.
+                        self._pos_sec = live
+                        self._clock_base = live
+                        self._clock_at = now
+                        self._jump_streak = 0
+                        self._jump_dir = 0.0
+                    else:
+                        diff = live - self._pos_sec
+                        if abs(diff) > 0.85:
+                            # possible user seek: require two consistent polls
+                            sign = 1.0 if diff > 0 else -1.0
+                            self._jump_streak += 1
+                            self._jump_dir = sign
+                            if self._jump_streak >= 2 or abs(diff) > 2.5:
+                                self._pos_sec = live
+                                self._clock_base = live
+                                self._clock_at = now
+                                self._jump_streak = 0
+                                self._jump_dir = 0.0
+                        else:
+                            # Sub-second phase error: nudge the anchor, but
+                            # ignore tiny sampling jitter.  The gain is per
+                            # second (not per tick), so 30 and 60 fps converge
+                            # at the same wall-clock rate.  Previously a 0.5 s
+                            # lag took several seconds to disappear.
+                            if abs(diff) > 0.05:
+                                self._clock_base += diff * min(0.25,
+                                                               dt * 3.0)
+                                self._pos_sec = (self._clock_base
+                                                 + (now - self._clock_at))
+                            self._jump_streak = 0
+                            self._jump_dir = 0.0
+                else:
+                    self._jump_streak = 0
+            else:
+                # paused: freeze at the exact position and stop the anchor
+                if self._clock_running:
+                    self._pos_sec = (self._clock_base
+                                     + max(0.0, now - self._clock_at))
+                    self._clock_base = self._pos_sec
+                    self._clock_at = now
+                    self._clock_running = False
+                # Keep the displayed lyric line at the player's reported
+                # position while paused.  For SMTC this is the frozen
+                # position; for local providers it is a fresh absolute
+                # sample.  Do not extrapolate while paused.
+                if (trusted_clock and timeline_ok and sampled_at > 0
+                        and sample_fresh and not stale):
+                    self._pos_sec = pos_raw
+                    self._clock_base = pos_raw
+                    self._clock_at = now
+        if trusted_clock and timeline_ok and seek_seq > 0:
+            # Remember paused seeks too, so resuming does not replay the
+            # same explicit-seek event as a second jump.
+            self._seek_seq = seek_seq
+        self._was_playing = playing
+        return playing
+
     def _tick(self):
         now = time.monotonic()
         if self._low_power:
@@ -1332,125 +1462,8 @@ class VizWindow(QMainWindow):
             ak = st.get("art_key") or ""
             if ak and ak == self._lyric_key and st.get("art"):
                 self._apply_smtc_art(ak, st.get("art"))
-        self._media_playing = bool(st.get("playing"))
-
-        try:
-            pos_raw = float(st.get("pos") or 0.0)
-            pos_age = float(st.get("pos_age") or 0.0)
-            sampled_at = float(st.get("sampled_at") or 0.0)
-        except Exception:
-            pos_raw, pos_age, sampled_at = 0.0, 0.0, 0.0
         sounding = level > 0.006 or bass > 0.010
-        if sounding:
-            self._sound_hold_until = now + 2.0
-        source = str(st.get("source") or "")
-        trusted_clock = source in ("smtc", "local") and sampled_at > 0
-        if trusted_clock:
-            # SMTC is authoritative when present: other apps making sound
-            # must not advance the lyric clock while the music is paused.
-            playing = self._media_playing
-        else:
-            # Window-title fallback has no playback flag.  Bridge short
-            # quiet gaps so soft interludes do not freeze the lyric clock.
-            playing = sounding or now < self._sound_hold_until
-
-        since = max(0.0, min(1.5, now - sampled_at)) if sampled_at > 0 else 0.0
-        stale = pos_age > 20.0
-        smtc_fresh = sampled_at > 0 and (now - sampled_at) <= 2.0
-        # Some players (notably KuGou) expose a playing SMTC session and
-        # artwork but leave its timeline at 0:00/0:00.  Treating that as a
-        # live position pins the lyric clock to 0 and repeatedly selects the
-        # first line.  Only anchor to SMTC when it has a real timeline.
-        timeline_ok = bool(st.get("timeline_ok"))
-        try:
-            seek_seq = int(st.get("seek_seq") or 0)
-        except Exception:
-            seek_seq = 0
-        explicit_seek = (trusted_clock and timeline_ok and seek_seq > 0
-                         and seek_seq != self._seek_seq)
-        smtc_live = (playing and trusted_clock and bool(self._media_playing)
-                     and smtc_fresh and not stale and timeline_ok)
-        live = pos_raw + min(pos_age, 20.0) + since
-
-        if self._media_key:
-            if playing:
-                # Position is anchored to monotonic wall time, not summed
-                # frame dt.  A slow paint frame can never make lyrics run
-                # slow or stretch an instrumental interlude.
-                if not self._clock_running or self._clock_at is None:
-                    self._clock_base = self._pos_sec
-                    self._clock_at = now
-                    self._clock_running = True
-                self._pos_sec = self._clock_base + (now - self._clock_at)
-                if smtc_live:
-                    if not self._clock_anchored:
-                        # app started mid-song, or lyrics just arrived
-                        self._pos_sec = live
-                        self._clock_base = live
-                        self._clock_at = now
-                        self._clock_anchored = True
-                        self._jump_streak = 0
-                        self._jump_dir = 0.0
-                    elif explicit_seek:
-                        # The local probe saw a position step that normal
-                        # playback cannot explain (seek bar drag/jump).  The
-                        # sample is already fresh, so re-anchor immediately
-                        # instead of waiting for two polls.
-                        self._pos_sec = live
-                        self._clock_base = live
-                        self._clock_at = now
-                        self._jump_streak = 0
-                        self._jump_dir = 0.0
-                    else:
-                        diff = live - self._pos_sec
-                        if abs(diff) > 0.85:
-                            # possible user seek: require two consistent polls
-                            sign = 1.0 if diff > 0 else -1.0
-                            self._jump_streak += 1
-                            self._jump_dir = sign
-                            if self._jump_streak >= 2 or abs(diff) > 2.5:
-                                self._pos_sec = live
-                                self._clock_base = live
-                                self._clock_at = now
-                                self._jump_streak = 0
-                                self._jump_dir = 0.0
-                        else:
-                            # sub-second phase error: shift the anchor, keep
-                            # the monotonic rate exact
-                            # Ignore tiny SMTC sampling jitter, and slew the
-                            # anchor gently so the lyric sweep never visibly
-                            # speeds up or slows down while correcting.
-                            if abs(diff) > 0.08:
-                                self._clock_base += diff * min(0.06,
-                                                               dt * 1.1)
-                                self._pos_sec = (self._clock_base
-                                                 + (now - self._clock_at))
-                            self._jump_streak = 0
-                            self._jump_dir = 0.0
-                else:
-                    self._jump_streak = 0
-            else:
-                # paused: freeze at the exact position and stop the anchor
-                if self._clock_running:
-                    self._pos_sec = (self._clock_base
-                                     + max(0.0, now - self._clock_at))
-                    self._clock_base = self._pos_sec
-                    self._clock_at = now
-                    self._clock_running = False
-                # Keep the displayed lyric line at the player's reported
-                # position while paused.  For SMTC this is the frozen
-                # position; for local providers (Kuwo memory) it is a fresh
-                # absolute sample.  Do not extrapolate while paused.
-                if (trusted_clock and timeline_ok and sampled_at > 0
-                        and smtc_fresh and not stale):
-                    self._pos_sec = pos_raw
-                    self._clock_base = pos_raw
-                    self._clock_at = now
-        if trusted_clock and timeline_ok and seek_seq > 0:
-            # Remember paused seeks too, so resuming does not replay the
-            # same explicit-seek event as a second jump.
-            self._seek_seq = seek_seq
-        self._was_playing = playing
+        playing = self._advance_lyric_clock(st, now, dt, sounding)
 
         if self.hud is not None:
             try:
@@ -2171,9 +2184,9 @@ def _run_probe():
     """Diagnostic mode: sample the live player for 10 s and write JSON.
 
     Usage: Melora.exe --probe [output.json]
-    No window is created.  The report contains SMTC state plus the KuGou UIA
-    and Kuwo PlayerCore snapshots, which makes packaged-build regressions
-    visible without attaching a debugger.
+    No window is created.  The report contains SMTC state plus the KuGou UIA,
+    Kuwo PlayerCore and NetEase read-only engine-clock snapshots, which makes
+    packaged-build regressions visible without attaching a debugger.
     """
     if "--probe" not in sys.argv:
         return None

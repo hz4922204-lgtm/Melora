@@ -297,6 +297,28 @@ def _enrich_local(state):
                 state["source"] = "local"
                 state["playing"] = bool(data.get("playing"))
         return state
+    if ("cloudmusic" in app or "netease" in app) and settled:
+        # NetEase 3.x's built-in SMTC wrapper has no usable timeline on some
+        # builds (the tested 3.1.45.205680 exposes no session at all until
+        # playback starts, and window-title fallback has no position).  Use
+        # the read-only engine clock whenever it is fresh, even if a minimal
+        # SMTC session supplied the metadata.
+        data = player_local.get_netease_position(1.2)
+        if data:
+            try:
+                pos = float(data.get("pos"))
+            except Exception:
+                pos = -1.0
+            if 0.0 <= pos <= 24.0 * 3600.0:
+                state.update(pos=pos, pos_age=0.0,
+                             sampled_at=float(data["ts"]),
+                             timeline_ok=True,
+                             seek_seq=int(data.get("seek_seq") or 0))
+                if state.get("source") == "window":
+                    state["source"] = "local"
+                    state["playing"] = bool(data.get("playing"))
+                return state
+        return state
     if ("kwmusic" in app or "kuwo" in app) and settled:
         data = player_local.get_kuwo_position(1.2)
         if data and 3.0 <= float(data.get("duration") or 0.0) <= 7200.0:
