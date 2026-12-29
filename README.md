@@ -6,19 +6,19 @@ A Windows desktop music visualizer I built. It captures system output, reads the
 
 ![Melora demo](docs/demo.gif)
 
-[Demo video (1080p)](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.1.0/Melora-demo-1080p.mp4) · [Vertical 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.1.0/Melora-demo-vertical-1080x1920.mp4). The demo uses an original synthetic track and original cover artwork.
+[Demo video (1080p)](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.1.1/Melora-demo-1080p.mp4) · [Vertical 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.1.1/Melora-demo-vertical-1080x1920.mp4). The demo uses an original synthetic track and original cover artwork.
 
 ## Current status
 
-**v1.1.0 · 2026-12-28 · Available**
+**v1.1.1 · 2026-12-30 · Available**
 
 - Platform: targets Windows 10 / 11 64-bit; I tested it on Windows 10 22H2 (Build 19045).
 - Download: [GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest).
-- What I changed in this release: I merged and verified the fullscreen and portrait-cover fixes, reworked the lyric clock so late lyrics, paused/resumed playback and seeks re-anchor quickly, added local clock fallbacks for NetEase, QQ Music, Kugou and Kuwo, and fixed a paused QQ Music session hiding another player that was actually playing. The render formulas, shaders, particle counts, animation curves and HUD/UI layout stay unchanged; the cover position and size now follow the narrow-window fix.
+- What I changed in this release: I added a global output-delay compensation (Settings → Tuner → Lyric sync, ±1000 ms; it shifts only the lyric clock, never the audio), fixed `L` anchoring drifting ahead on repeated presses, and made KuGou and QQ keep supplying local progress while their windows are minimised or hidden to the tray. The fullscreen/portrait cover fixes, NetEase's read-only engine clock and the local player fallbacks from the previous release are retained. The render formulas, shaders, particle counts and HUD/UI layout stay unchanged; the narrow-window cover position and size follow the previous display fix.
 - Players I support: NetEase Cloud Music, QQ Music, Kugou, Kuwo, Spotify, Apple Music, Amazon Music and any other player that publishes SMTC.
-- What I have actually tested: NetEase Cloud Music 3.1.45.205680 (read-only engine clock on a build with no usable SMTC timeline), QQ Music 22.22 (SMTC playback and pause), Kugou 20.1.71.28046 (UIA progress slider playback and pause) and Kuwo 9.6.0.0_W1 (PlayerCore read-only position). Late-lyric, pause/resume and seek re-anchoring are covered by regression tests.
+- What I have actually tested: NetEase Cloud Music 3.1.45.205680 (read-only engine clock on a build with no usable SMTC timeline; real mouse seeks while playing, pause, a seek while paused and resume were verified against a live Melora window), QQ Music 22.22 (SMTC playback and pause; window time labels also readable when minimised or hidden to the tray), Kugou 20.1.71.28046 (UIA progress slider playback and pause; still readable when minimised or hidden to the tray) and Kuwo 9.6.0.0_W1 (PlayerCore read-only position). Late-lyric, pause/resume and seek re-anchoring are covered by regression tests.
 - Spotify, Amazon Music and Apple Music: I installed and wired them up, but real playback requires signing in to each account; I do not have post-login playback results yet.
-- Limits I know about: NetEase's read-only clock depends on the signature of the tested 3.1.45.205680 build and falls back if the client changes; QQ's window-time fallback is second-resolution and needs a visible window; KuGou's UIA slider disappears while minimized and re-syncs when the window returns; Kuwo 9.6.0.0 writes a paused seek to PlayerCore only when playback resumes; my builds are unsigned. I verified the display fixes on Windows 10 1920x1080; the pre-merge Windows 11 single-display check is recorded in the fix notes, and I have not re-tested Windows 11 myself.
+- Limits I know about (v1.1.1 installer): NetEase's read-only clock depends on the signature of the tested 3.1.45.205680 build and falls back if the client changes; QQ's window-time fallback is second-resolution (SMTC still wins when its timeline is usable, and the labels also work while the window is minimised or hidden); KuGou's UIA slider stays readable while its main window is minimised or hidden to the tray, and falls back to the last position plus the monotonic clock if the window is gone or UIA is unavailable; Kuwo 9.6.0.0 writes a paused seek to PlayerCore only when playback resumes; my builds are unsigned. I verified the display fixes on Windows 10 1920x1080; the pre-merge Windows 11 single-display check is recorded in the fix notes, I have not re-tested Windows 11 myself, and mixed-DPI multi-monitor setups are untested.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full change list.
 
@@ -31,8 +31,8 @@ See [CHANGELOG.md](CHANGELOG.md) for the full change list.
 - Synced lyric HUD with per-word progress when YRC, KRC or TTML timing is available.
 - Strict matching by title, artist, version marker and duration, cached locally.
 - Lyric sources: NetEase Cloud Music, Kugou, Kuwo, QQ Music, LRCLIB, Spotify, Apple Music and Amazon Music.
-- Local fallbacks for players with incomplete media sessions: a read-only KuGou UI Automation clock, a version-gated Kuwo PlayerCore reader, a read-only NetEase engine-clock reader (signature scan of `cloudmusic.dll`; no writes or injection) and a QQ window-time-label fallback for builds whose SMTC timeline is missing. The local samplers detect pauses/resumes and seek jumps, and issue an explicit sequence number so the lyric clock re-anchors immediately after a seek. A playing local clock takes priority over a paused SMTC session left open in another player.
-- Settings panel: channel gains, presets, output device, low-power mode, lyric-source switches, live source tests and token import.
+- Local fallbacks for players with incomplete media sessions: a read-only KuGou UI Automation clock (still readable while minimised or hidden to the tray), a version-gated Kuwo PlayerCore reader, a read-only NetEase engine-clock reader (signature scan of `cloudmusic.dll`; no writes or injection) and a QQ window-time-label fallback for builds whose SMTC timeline is missing (also readable while minimised or hidden). The local samplers detect pauses/resumes and seek jumps, and issue an explicit sequence number so the lyric clock re-anchors immediately after a seek. A playing local clock takes priority over a paused SMTC session left open in another player.
+- Settings panel: channel gains, presets, output device, low-power mode, global output-delay compensation, lyric-source switches, live source tests and token import.
 
 ## Requirements
 
@@ -88,15 +88,17 @@ The setting panel and HUD follow the detected language. Lyric content itself is 
 | Top-bar `FULL` / `WIN` | Enter fullscreen / return to window |
 | Top-bar `LOCK`, `Ctrl+Alt+L` | Lock or unlock mouse click-through |
 | `Ctrl+Alt+Y`, or `Y` when focused | Fetch and cycle alternate lyric versions |
-| `+` / `-` | Shift lyric timing by ±0.25 s |
-| `0` | Reset lyric offset |
-| `L` | Sync lyrics using the current line |
+| `+` / `-` | Shift the current song's lyric timing by ±0.25 s |
+| `0` | Reset the current song's lyric offset (the global delay stays) |
+| `L` | Set the current line's start to now (includes the global delay) |
 | `R` | Clear failed caches for the current track and re-fetch lyrics **and** cover |
 | `Esc` | Leave fullscreen/unlock, or close in window mode |
 | `Ctrl+Alt+Q` | Quit |
 | Tray menu | Show/unlock, settings, fetch lyrics + cover, exit fullscreen, quit |
 
 Global hotkeys keep working while the visualizer is locked. The top bar and HUD appear on mouse movement and hide again after idle.
+
+If lyrics are consistently early or late relative to what you hear, open Settings → Tuner → Lyric sync and set "Global output delay": positive values delay the lyrics, negative values advance them, range ±1000 ms, 0 turns it off. It shifts only the lyric clock, never the audio, and applies to every song. `L` now anchors the current line's start at the moment you press it, so repeated presses no longer drift ahead.
 
 ## Lyric sources
 
@@ -119,7 +121,7 @@ Third-party endpoints change with region and time; the source test shows the act
 
 ### Cover art and player metadata
 
-Playback metadata comes from the Windows media session (SMTC) for any player that publishes one, with the window-title fallback for players that do not. QQ Music 22.22 supplies a valid SMTC position/duration while playing; if a build's SMTC timeline is zero or missing, Melora reads QQ's visible `mm:ss` time labels as a fallback. KuGou 20.1.71.28046 exposes no SMTC timeline, so Melora reads its visible progress Slider through UI Automation. Kuwo 9.6.0.0 has no SMTC session, so its window title and PlayerCore position are read (version-gated, read-only). NetEase Cloud Music 3.1.45.205680 does not expose a usable SMTC timeline on this machine, so Melora reads its engine playback clock from `cloudmusic.dll` with a unique signature and read-only memory access; this is also the fallback when a minimal NetEase SMTC session omits the timeline. No player-specific SDK is required for reading the current title, artist, position or duration. SMTC playback status reflects pause/resume directly. The local KuGou, Kuwo, QQ and NetEase samplers infer pause, resume and seek jumps from position changes and pass a seek sequence number to the lyric clock, which re-anchors immediately. A paused SMTC session left open in another player does not hide a local clock that is actively playing. Kuwo 9.6.0.0 does not publish a paused seek position in PlayerCore until playback resumes, so that seek is applied on resume.
+Playback metadata comes from the Windows media session (SMTC) for any player that publishes one, with the window-title fallback for players that do not. QQ Music 22.22 supplies a valid SMTC position/duration while playing; if a build's SMTC timeline is zero or missing, Melora reads QQ's main-window `mm:ss` time labels as a fallback, and those labels remain readable while the window is minimised or hidden to the tray. KuGou 20.1.71.28046 exposes no SMTC timeline, so Melora reads its main-window progress Slider through UI Automation, which also remains readable while the window is minimised or hidden to the tray. Kuwo 9.6.0.0 has no SMTC session, so its window title and PlayerCore position are read (version-gated, read-only). NetEase Cloud Music 3.1.45.205680 does not expose a usable SMTC timeline on this machine, so Melora reads its engine playback clock from `cloudmusic.dll` with a unique signature and read-only memory access; this is also the fallback when a minimal NetEase SMTC session omits the timeline. No player-specific SDK is required for reading the current title, artist, position or duration. SMTC playback status reflects pause/resume directly. The local KuGou, Kuwo, QQ and NetEase samplers infer pause, resume and seek jumps from position changes and pass a seek sequence number to the lyric clock, which re-anchors immediately. A paused SMTC session left open in another player does not hide a local clock that is actively playing. Kuwo 9.6.0.0 does not publish a paused seek position in PlayerCore until playback resumes, so that seek is applied on resume.
 
 Cover art is handled separately: the player's own SMTC thumbnail is used first; if it is absent, NetEase, QQ Music, Kugou, Kuwo, the iTunes catalogue and Deezer are queried in parallel. Kugou uses the search result's `union_cover`, Kuwo uses its `artistpicserver` endpoint, and all covers are downloaded in the background. A generated sleeve is shown immediately and replaced when a real cover arrives.
 
@@ -139,7 +141,7 @@ Tokens are not required for public lookup.
 Melora stores these local files:
 
 - `lrc_cache/` — lyric and cover cache.
-- `viz_config.json` — gains, audio device, low-power mode and lyric-source selection.
+- `viz_config.json` — gains, audio device, low-power mode, global output delay and lyric-source selection.
 - `lyric_offsets.json` — per-song lyric timing offsets.
 
 Delete `viz_config.json` to reset settings. There is no telemetry; network access happens only when fetching lyrics, covers and catalogue data.

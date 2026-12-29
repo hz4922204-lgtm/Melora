@@ -44,6 +44,27 @@ def _song_key(title, artist):
     return f"{(title or '').strip()}|{(artist or '').strip()}"
 
 
+_OUTPUT_LATENCY_LIMIT_MS = 1000.0
+
+
+def _clamp_output_latency_ms(value):
+    """Global lyric delay in milliseconds; positive delays the lyrics.
+
+    Player engines report their position before the audio has actually
+    reached the speakers.  A positive value moves the displayed lyric clock
+    back so lines appear later, in step with what is heard.  Zero keeps the
+    old behaviour.
+    """
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(v):
+        return 0.0
+    return max(-_OUTPUT_LATENCY_LIMIT_MS,
+               min(_OUTPUT_LATENCY_LIMIT_MS, v))
+
+
 def _base_dir():
     """Writable app directory: next to Melora.exe when frozen."""
     if getattr(sys, "frozen", False):
@@ -205,6 +226,7 @@ class VizWindow(QMainWindow):
         self._layer_gains = dict(_DEFAULT_GAINS)
         self._audio_device_pref = ""
         self._low_power = False
+        self._output_latency_ms = 0.0
         self._low_power_last_tick = 0.0
         self._lyric_sources = ["netease", "kugou", "kuwo", "qq",
                                "lrclib", "spotify", "apple", "amazon"]
@@ -221,6 +243,8 @@ class VizWindow(QMainWindow):
                     self._audio_device_pref = str(
                         cfg.get("audio_device") or "")
                     self._low_power = bool(cfg.get("low_power"))
+                    self._output_latency_ms = _clamp_output_latency_ms(
+                        cfg.get("output_latency_ms", 0.0))
                     src = cfg.get("lyric_sources")
                     if isinstance(src, list):
                         self._lyric_sources = [str(x) for x in src]
@@ -513,6 +537,7 @@ class VizWindow(QMainWindow):
                           for k, v in self._layer_gains.items()},
                 "audio_device": self._audio_device_pref,
                 "low_power": bool(self._low_power),
+                "output_latency_ms": round(float(self._output_latency_ms), 2),
                 "lyric_sources": list(self._lyric_sources),
             }
             tmp = self._config_path + ".tmp"
@@ -559,6 +584,20 @@ class VizWindow(QMainWindow):
             pass
         self._save_config()
 
+    def _apply_output_latency(self, value):
+        """Set the global lyric delay (ms, positive = lyrics later) and save."""
+        self._output_latency_ms = _clamp_output_latency_ms(value)
+        # Force the HUD to pick a lyric line again from the shifted clock.
+        self._lyric_idx = -2
+        self._save_config()
+        try:
+            ms = int(round(self._output_latency_ms))
+            self._set_temp_hint(
+                tr("全局歌词延迟补偿 %+d 毫秒", "Global lyric delay %+d ms")
+                % ms, 2.0)
+        except Exception:
+            pass
+
     def _apply_lyric_sources(self, ids):
         try:
             import netease
@@ -579,10 +618,12 @@ class VizWindow(QMainWindow):
                 self._tuner = tuner.LayerTuner(
                     self, self._layer_gains,
                     {"audio_device": self._audio_device_pref,
-                     "low_power": self._low_power},
+                     "low_power": self._low_power,
+                     "output_latency_ms": self._output_latency_ms},
                     self._apply_gains, self._save_config,
                     self._apply_audio_device, self._apply_low_power,
-                    self._apply_lyric_sources, on_refresh=self._manual_retry)
+                    self._apply_lyric_sources, on_refresh=self._manual_retry,
+                    on_output_latency=self._apply_output_latency)
             if self._tuner.isVisible():
                 self._tuner.hide()
             else:
@@ -1239,6 +1280,17 @@ class VizWindow(QMainWindow):
                 envelope, brightness, bass_slow, low_transient,
                 high_transient, mid_transient)
 
+    def _lyric_display_pos(self):
+        """Position used to choose and fill lyric lines.
+
+        Per-song calibration (``_lyric_offset``) is layered on the engine
+        clock, then the global output-latency compensation is subtracted.
+        Positive latency therefore shows lyrics later, matching audio that
+        reaches the speakers after the player reports it.
+        """
+        return (self._pos_sec + self._lyric_offset
+                - float(self._output_latency_ms) / 1000.0)
+
     def _advance_lyric_clock(self, st, now, dt, sounding):
         """Advance the lyric clock from one player snapshot.
 
@@ -1479,7 +1531,7 @@ class VizWindow(QMainWindow):
 
         # ---- lyric timeline ----
         if self._lyrics:
-            pos = self._pos_sec + self._lyric_offset
+            pos = self._lyric_display_pos()
             idx = bisect.bisect_right(self._lyric_times, pos) - 1
             if idx != self._lyric_idx:
                 self._lyric_idx = idx
@@ -1697,7 +1749,12 @@ class VizWindow(QMainWindow):
         if not (self._lyrics and 0 <= self._lyric_idx < len(self._lyrics)):
             return
         ts = self._lyrics[self._lyric_idx][0]
-        self._lyric_offset += ts - self._pos_sec
+        # Re-anchor the effective lyric position to the start of this line.
+        # Assigning (rather than adding to the previous offset) keeps repeated
+        # taps from drifting further ahead.  The global output delay is part
+        # of the effective position, so cancel it here as well.
+        self._lyric_offset = (ts - self._pos_sec
+                              + float(self._output_latency_ms) / 1000.0)
         self._lyric_offset = max(-600.0, min(600.0, self._lyric_offset))
         self._clock_anchored = True
         self._save_offset()

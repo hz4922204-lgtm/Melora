@@ -241,8 +241,6 @@ def _find_kugou_window() -> int:
 
     def visit(hwnd, _):
         try:
-            if not win32gui.IsWindowVisible(hwnd):
-                return True
             _thread, pid = win32process.GetWindowThreadProcessId(hwnd)
             if pid not in pids:
                 return True
@@ -251,7 +249,14 @@ def _find_kugou_window() -> int:
                 return True
             cls = str(win32gui.GetClassName(hwnd) or "")
             if cls == "kugou_ui" and ("酷狗音乐" in title or title == "酷狗音乐"):
-                found.append((title == "酷狗音乐", hwnd))
+                # A KuGou window hidden to the tray (or minimised before the
+                # probe first looked) still exposes its UIA slider.  Keep it
+                # as a candidate instead of requiring IsWindowVisible, which
+                # used to drop the clock after hiding the main window.
+                visible = 1 if win32gui.IsWindowVisible(hwnd) else 0
+                iconic = 1 if win32gui.IsIconic(hwnd) else 0
+                found.append((visible * 4 + (0 if iconic else 1),
+                              1 if title == "酷狗音乐" else 0, hwnd))
         except Exception:
             pass
         return True
@@ -263,7 +268,7 @@ def _find_kugou_window() -> int:
     if not found:
         return 0
     found.sort(reverse=True)
-    return int(found[0][1])
+    return int(found[0][2])
 
 
 def _uia_percent(value) -> float:
@@ -950,8 +955,6 @@ def _find_qq_window() -> int:
 
     def visit(hwnd, _):
         try:
-            if not win32gui.IsWindowVisible(hwnd):
-                return True
             title = str(win32gui.GetWindowText(hwnd) or "").strip()
             if not title or title.startswith("桌面歌词"):
                 return True
@@ -960,11 +963,25 @@ def _find_qq_window() -> int:
                 return True
             if str(win32gui.GetClassName(hwnd) or "") != "TXGuiFoundation":
                 return True
-            left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-            width, height = right - left, bottom - top
+            visible = bool(win32gui.IsWindowVisible(hwnd))
+            iconic = bool(win32gui.IsIconic(hwnd))
+            # A minimised or tray-hidden window reports an off-screen 160x28
+            # rect on Windows.  Its normal placement still has the real size;
+            # UIA keeps exposing the time labels on that window, so accept it
+            # as a fallback candidate and rank visible restored windows first.
+            try:
+                place = win32gui.GetWindowPlacement(hwnd)
+                normal = place[4]
+                width = normal[2] - normal[0]
+                height = normal[3] - normal[1]
+            except Exception:
+                left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+                width, height = right - left, bottom - top
             if width < 600 or height < 300:
                 return True
-            found.append((1 if " - " in title else 0, width * height, hwnd))
+            found.append((1 if (visible and not iconic) else 0,
+                          1 if " - " in title else 0,
+                          width * height, hwnd))
         except Exception:
             pass
         return True
@@ -976,7 +993,7 @@ def _find_qq_window() -> int:
     if not found:
         return 0
     found.sort(reverse=True)
-    return int(found[0][2])
+    return int(found[0][3])
 
 
 class _LabelTracker:
@@ -1087,7 +1104,13 @@ def _qq_loop() -> None:
                 Desktop = _Desktop
             win = Desktop(backend="uia").window(handle=hwnd)
             rect = win.rectangle()
-            height = max(1, rect.bottom - rect.top)
+            height = rect.bottom - rect.top
+            width = rect.right - rect.left
+            # Hidden/minimised windows can report a 0x0 UIA rect with
+            # off-screen label coordinates.  In that case the two time
+            # labels are still readable and unique, so skip the relative
+            # bottom-of-window filter and rely on the clock pattern.
+            geom_ok = height >= 100 and width >= 200
             rows = {}
             for ctrl in win.descendants(control_type="Text"):
                 try:
@@ -1095,7 +1118,7 @@ def _qq_loop() -> None:
                     if _parse_clock_label(text) is None:
                         continue
                     rr = ctrl.rectangle()
-                    if rr.top < rect.top + 0.6 * height:
+                    if geom_ok and rr.top < rect.top + 0.6 * height:
                         continue
                     row = int((rr.top + rr.bottom) / 12)
                     rows.setdefault(row, []).append((rr.left, ctrl))

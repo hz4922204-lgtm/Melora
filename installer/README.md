@@ -40,9 +40,22 @@ The script runs PyInstaller, stages the runtime files, and writes
 
 - silent upgrade over the old IExpress install while Melora was running;
 - running instance closed by the installer;
-- legacy uninstall registry entry removed and version shown as 1.1.0;
+- legacy uninstall registry entry removed and version shown as 1.1.1;
 - Desktop and Start Menu shortcuts point to `Melora.exe --gl`;
 - user caches, settings and token files retained across upgrade;
 - silent uninstall removed app files, shortcuts and Installed apps entry while
   keeping user data;
 - reinstall recreated the app and shortcuts.
+
+### v1.1.1 verification (2026-12-30)
+
+- `Melora-Setup.exe` (51,841,634 bytes, SHA-256
+  `4769F93A99FD044F290195BD837D940286F66B11E21E368EB8AF830EDE39237D`)
+  installed silently over the existing v1.1.0 install with exit code 0.
+- Installed apps shows `Melora 1.1.1`; the installed README/CHANGELOG are the
+  v1.1.1 versions and `Melora.exe` was replaced.
+- `viz_config.json`, `lyric_offsets.json` and `网易云API.txt` kept identical
+  SHA-256 hashes; all 745 files under `lrc_cache\` were retained.
+- The installed `Melora.exe --gl` started with a visible 1280x720 window,
+  stayed responsive, rendered the current track and exited cleanly;
+  `melora_crash.log` stayed at 0 bytes.

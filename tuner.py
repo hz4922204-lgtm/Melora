@@ -6,7 +6,7 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout,
     QInputDialog, QLabel, QMessageBox, QProgressBar, QPushButton, QSlider,
-    QTabWidget, QVBoxLayout, QWidget,
+    QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from i18n import tr
@@ -44,7 +44,7 @@ class LayerTuner(QWidget):
 
     def __init__(self, owner, gains, config, on_gains, on_save,
                  on_device, on_low_power, on_sources=None,
-                 on_refresh=None):
+                 on_refresh=None, on_output_latency=None):
         super().__init__(
             None,
             Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint,
@@ -57,8 +57,9 @@ class LayerTuner(QWidget):
         self._on_low_power = on_low_power
         self._on_sources = on_sources
         self._on_refresh = on_refresh
+        self._on_output_latency = on_output_latency
         self.setWindowTitle(tr("Melora 设置", "Melora Settings"))
-        self.resize(480, 620)
+        self.resize(500, 700)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(10, 10, 10, 8)
@@ -161,6 +162,43 @@ class LayerTuner(QWidget):
                                "FPS —   frame time — ms"))
         audio_layout.addWidget(self._perf)
         tune_layout.addWidget(audio_box)
+
+        sync_box = QGroupBox(tr("歌词同步", "Lyric sync"))
+        sync_layout = QVBoxLayout(sync_box)
+        latency_row = QHBoxLayout()
+        latency_row.addWidget(QLabel(tr("全局输出延迟补偿",
+                                         "Global output delay")))
+        self._latency = QSpinBox()
+        self._latency.setRange(-1000, 1000)
+        self._latency.setSingleStep(10)
+        self._latency.setSuffix(" ms")
+        self._latency.setValue(int(round(float(
+            config.get("output_latency_ms") or 0.0))))
+        self._latency.setToolTip(tr(
+            "播放器报告的进度通常比实际听到的声音早：填正值让歌词延后，"
+            "负值让歌词提前。对所有歌曲生效；每首歌仍可用 L / + / - 微调。",
+            "Player progress usually leads the sound you hear: positive "
+            "values delay the lyrics, negative values advance them. "
+            "Applies to every song; per-song L / + / - still work."))
+        latency_row.addWidget(self._latency, 1)
+        latency_reset = QPushButton(tr("归零", "Reset"))
+        latency_reset.setToolTip(tr("把全局输出延迟补偿设为 0",
+                                    "Set the global output delay to 0"))
+        latency_reset.clicked.connect(
+            lambda checked=False: self._latency.setValue(0))
+        latency_row.addWidget(latency_reset)
+        sync_layout.addLayout(latency_row)
+        latency_note = QLabel(tr(
+            "正值 = 歌词延后，负值 = 歌词提前；0 为关闭。"
+            "这里只调歌词时钟，不改变音频输出。",
+            "Positive delays the lyrics, negative advances them; 0 turns "
+            "it off. This only shifts the lyric clock, not the audio."))
+        latency_note.setEnabled(False)
+        latency_note.setWordWrap(True)
+        sync_layout.addWidget(latency_note)
+        tune_layout.addWidget(sync_box)
+        self._latency.valueChanged.connect(self._latency_changed)
+
         tune_layout.addStretch(1)
         tabs.addTab(tune_page, tr("调音", "Tuner"))
 
@@ -252,9 +290,9 @@ class LayerTuner(QWidget):
         root.addWidget(tabs, 1)
 
         self._hint = QLabel(tr(
-            "滑块松开后自动保存。歌词源改动立即生效并保存。",
-            "Sliders save on release. Lyric-source changes apply and save "
-            "immediately."))
+            "滑块松开后自动保存。歌词源和延迟补偿改动立即生效并保存。",
+            "Sliders save on release. Lyric-source and delay changes apply "
+            "and save immediately."))
         self._hint.setWordWrap(True)
         root.addWidget(self._hint)
 
@@ -485,6 +523,13 @@ class LayerTuner(QWidget):
             self._values[key].setText(f"{self._gains[key]:.2f}")
 
     # ---------------- device / low power ----------------
+    def _latency_changed(self, value):
+        try:
+            if self._on_output_latency is not None:
+                self._on_output_latency(int(value))
+        except Exception:
+            pass
+
     def _device_changed(self, _index):
         try:
             self._on_device(str(self._device.currentData() or ""))
