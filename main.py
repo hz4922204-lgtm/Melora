@@ -5,6 +5,7 @@ import colorsys
 import json
 import math
 import os
+import queue
 import re
 import sys
 import threading
@@ -18,18 +19,21 @@ for _p in _sp:
 
 from PyQt6.QtCore import QObject, Qt, QRectF, QTimer, pyqtSignal
 from PyQt6.QtGui import (
-    QBrush, QColor, QFont, QFontMetricsF, QIcon, QImage, QLinearGradient,
-    QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
+    QBrush, QColor, QFont, QIcon, QImage, QLinearGradient, QPainter,
+    QPainterPath, QPen, QPixmap, QRadialGradient,
 )
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QMenu, QSystemTrayIcon, QWidget,
 )
 
 import audio
+import diagnostics
 import i18n
 import lattice
+import updates
 import widgets
 from i18n import tr
+from melora_version import APP_VERSION
 
 
 _DEFAULT_GAINS = {
@@ -70,6 +74,39 @@ def _base_dir():
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
     return os.path.dirname(os.path.abspath(__file__))
+
+
+def _app_icon_path():
+    return os.path.join(_base_dir(), "assets", "melora.ico")
+
+
+def _app_icon_png_path():
+    return os.path.join(_base_dir(), "assets", "melora.png")
+
+
+def _load_app_icon():
+    """Load the shared Melora icon; an empty QIcon means use the fallback."""
+    try:
+        path = _app_icon_path()
+        if os.path.exists(path):
+            icon = QIcon(path)
+            if not icon.isNull():
+                return icon
+    except Exception:
+        pass
+    return QIcon()
+
+
+def _set_app_user_model_id():
+    """Give the taskbar a stable identity so it groups under Melora's icon."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "hz4922204.Melora")
+    except Exception:
+        pass
 
 
 def _activate_existing_window():
@@ -170,6 +207,19 @@ class VizWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
+        self._icon_path = _app_icon_path()
+        self._app_icon = _load_app_icon()
+        if not self._app_icon.isNull():
+            self.setWindowIcon(self._app_icon)
+        # Background calls (update check, media keys) return through this
+        # queue and are delivered on the GUI thread by _drain_bg.
+        self._bg_queue = queue.Queue()
+        self._bg_timer = QTimer(self)
+        self._bg_timer.timeout.connect(self._drain_bg)
+        self._bg_timer.start(150)
+        self._update_inflight = False
+        self._update_checked_once = False
+        self._update_result = None
         self.renderer = None
         self.palette = None
         self.capture = None
@@ -393,6 +443,13 @@ class VizWindow(QMainWindow):
         self._prune_timer = QTimer(self)
         self._prune_timer.timeout.connect(self._cleanup_caches)
         self._prune_timer.start(6 * 60 * 60 * 1000)
+        # One quiet update check shortly after startup.  Only a newer release
+        # produces a short HUD hint; offline/errors stay silent.
+        self._update_timer = QTimer(self)
+        self._update_timer.setSingleShot(True)
+        self._update_timer.timeout.connect(
+            lambda: self._check_for_updates(False))
+        self._update_timer.start(6000)
 
     # ---------------- safety: global rescue keys + tray + no topmost ----
     def _setup_safety(self):
@@ -406,23 +463,27 @@ class VizWindow(QMainWindow):
         try:
             if not QSystemTrayIcon.isSystemTrayAvailable():
                 return
-            pm = QPixmap(64, 64)
-            pm.fill(Qt.GlobalColor.transparent)
-            p = QPainter(pm)
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            g = QRadialGradient(32, 32, 30)
-            g.setColorAt(0.0, QColor(255, 208, 180))
-            g.setColorAt(0.45, QColor(226, 126, 92))
-            g.setColorAt(1.0, QColor(38, 30, 78))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(g)
-            p.drawEllipse(6, 6, 52, 52)
-            p.setPen(QColor(24, 18, 34))
-            f = QFont("Segoe UI", 23, QFont.Weight.Bold)
-            p.setFont(f)
-            p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "♪")
-            p.end()
-            self._tray = QSystemTrayIcon(QIcon(pm), self)
+            tray_icon = self._app_icon
+            if tray_icon.isNull():
+                # Fallback only: the shipped asset is assets/melora.ico.
+                pm = QPixmap(64, 64)
+                pm.fill(Qt.GlobalColor.transparent)
+                p = QPainter(pm)
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                g = QRadialGradient(32, 32, 30)
+                g.setColorAt(0.0, QColor(255, 208, 180))
+                g.setColorAt(0.45, QColor(226, 126, 92))
+                g.setColorAt(1.0, QColor(38, 30, 78))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(g)
+                p.drawEllipse(6, 6, 52, 52)
+                p.setPen(QColor(24, 18, 34))
+                f = QFont("Segoe UI", 23, QFont.Weight.Bold)
+                p.setFont(f)
+                p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "♪")
+                p.end()
+                tray_icon = QIcon(pm)
+            self._tray = QSystemTrayIcon(tray_icon, self)
             self._tray.setToolTip("Melora · " + tr("音乐可视化",
                                                    "Music Visualizer"))
             menu = QMenu()
@@ -480,6 +541,7 @@ class VizWindow(QMainWindow):
         """Global rescue keys, polled with GetAsyncKeyState:
            Ctrl+Alt+L = toggle click-through, Ctrl+Alt+Q = quit,
            Ctrl+Alt+G = tuner panel, Ctrl+Alt+Y = next lyric version,
+           Ctrl+Alt+Space = play/pause, Ctrl+Alt+numpad 4/6 = prev/next,
            Esc = leave fullscreen and unlock when the app is locked/overlaid.
         """
         if os.name != "nt":
@@ -496,6 +558,13 @@ class VizWindow(QMainWindow):
             combo_q = ctrl and alt and down(0x51)
             combo_g = ctrl and alt and down(0x47)
             combo_y = ctrl and alt and down(0x59)
+            combo_space = ctrl and alt and down(0x20)
+            # With NumLock off the numpad 4/6 keys report as Left/Right.
+            numlock_off = not (u.GetKeyState(0x90) & 1)
+            numpad_prev = down(0x64) or (numlock_off and down(0x25))
+            numpad_next = down(0x66) or (numlock_off and down(0x27))
+            combo_prev = ctrl and alt and numpad_prev
+            combo_next = ctrl and alt and numpad_next
             esc = down(0x1B)
             prev = self._rescue_prev
             if combo_l and not prev.get("l"):
@@ -506,6 +575,12 @@ class VizWindow(QMainWindow):
                 self._toggle_tuner()
             if combo_y and not prev.get("y"):
                 self._cycle_lyric_variant()
+            if combo_space and not prev.get("space"):
+                self._media_action("toggle")
+            if combo_prev and not prev.get("prev"):
+                self._media_action("prev")
+            if combo_next and not prev.get("next"):
+                self._media_action("next")
             if (esc and not prev.get("esc")
                     and (self._is_fullscreen or self.click_through)):
                 if self.click_through:
@@ -516,6 +591,9 @@ class VizWindow(QMainWindow):
             prev["q"] = combo_q
             prev["g"] = combo_g
             prev["y"] = combo_y
+            prev["space"] = combo_space
+            prev["prev"] = combo_prev
+            prev["next"] = combo_next
             prev["esc"] = esc
         except Exception:
             pass
@@ -526,6 +604,201 @@ class VizWindow(QMainWindow):
             if self.hud is not None:
                 self.hud.set_hint(text)
                 self.hud.update()
+        except Exception:
+            pass
+
+    # ---------------- background worker / media keys / updates ---------------
+    def _bg_call(self, fn, callback):
+        """Run fn off the GUI thread and deliver its result via _drain_bg."""
+        def work():
+            try:
+                result = fn()
+            except Exception as exc:
+                result = exc
+            self._bg_queue.put((callback, (result,)))
+
+        threading.Thread(target=work, daemon=True, name="melora-bg").start()
+
+    def _drain_bg(self):
+        while True:
+            try:
+                callback, args = self._bg_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                callback(*args)
+            except Exception:
+                pass
+
+    def _media_action(self, action):
+        """Play/pause, previous and next through the Windows media session.
+
+        Only the current session is controlled; there is no playlist UI and
+        no extra button.  The player itself decides whether a command is
+        supported, and a brief HUD hint reports the outcome.
+        """
+        if action not in ("toggle", "prev", "next"):
+            return
+        try:
+            import smtc_state
+        except Exception:
+            return
+        state = smtc_state.get_state() or {}
+        if not (state.get("title") or "").strip() and not (
+                state.get("app") or "").strip():
+            self._set_temp_hint(tr("没有正在播放的歌曲",
+                                   "Nothing is playing"), 2.2)
+            return
+
+        def work():
+            before = bool((smtc_state.get_state() or {}).get("playing"))
+            ok = bool(smtc_state.control(action))
+            playing = None
+            if ok and action == "toggle":
+                # Confirm the new state when the clock updates quickly.  Some
+                # players' local fallback needs a couple of seconds to infer a
+                # pause, so an unconfirmed toggle still reports success instead
+                # of showing the wrong "playing" state.
+                deadline = time.monotonic() + 1.0
+                while time.monotonic() < deadline:
+                    time.sleep(0.12)
+                    now_playing = bool(
+                        (smtc_state.get_state() or {}).get("playing"))
+                    if now_playing != before:
+                        playing = now_playing
+                        break
+            return {"ok": ok, "playing": playing, "action": action}
+
+        self._bg_call(work, self._on_media_result)
+
+    def _on_media_result(self, result):
+        if isinstance(result, Exception) or not isinstance(result, dict) \
+                or not result.get("ok"):
+            self._set_temp_hint(self._media_failure_hint(), 2.6)
+            return
+        action = result.get("action")
+        if action == "toggle":
+            if result.get("playing") is True:
+                text = tr("已播放", "Playing")
+            elif result.get("playing") is False:
+                text = tr("已暂停", "Paused")
+            else:
+                text = tr("已切换播放状态", "Playback toggled")
+        elif action == "prev":
+            text = tr("上一首", "Previous track")
+        else:
+            text = tr("下一首", "Next track")
+        self._set_temp_hint(text, 1.6)
+
+    def _media_failure_hint(self):
+        return tr("当前播放器没有响应媒体控制",
+                  "The current player did not accept media control")
+
+    def _check_for_updates(self, manual=False):
+        """Quiet GitHub release check; results land in Settings → About."""
+        if self._update_inflight:
+            if manual and self._tuner is not None:
+                try:
+                    self._tuner.set_update_checking()
+                except Exception:
+                    pass
+            return
+        if not manual and self._update_checked_once:
+            return
+        self._update_inflight = True
+        self._update_checked_once = True
+        if manual and self._tuner is not None:
+            try:
+                self._tuner.set_update_checking()
+            except Exception:
+                pass
+
+        def done(result):
+            self._update_inflight = False
+            if not isinstance(result, dict):
+                result = {
+                    "ok": False, "current": APP_VERSION, "latest": "",
+                    "tag": "", "name": "", "url": updates.RELEASES_URL,
+                    "published_at": "", "newer": False,
+                    "error": repr(result), "error_kind": "error",
+                    "error_detail": "",
+                }
+            self._update_result = result
+            if self._tuner is not None:
+                try:
+                    self._tuner.set_update_result(result)
+                except Exception:
+                    pass
+            if (not manual and result.get("ok") and result.get("newer")):
+                latest = result.get("latest") or ""
+                self._set_temp_hint(
+                    tr(f"发现新版本 {latest} · 设置 → 关于 查看",
+                       f"Update {latest} available · Settings → About"),
+                    6.0)
+
+        self._bg_call(lambda: updates.check_for_update(APP_VERSION), done)
+
+    def _diagnostics_payload(self):
+        """Safe in-process snapshot for Settings → Diagnostics and export."""
+        try:
+            import smtc_state
+            import player_local
+            smtc = smtc_state.get_state() or {}
+            local = player_local.snapshot(2.5)
+        except Exception:
+            smtc, local = {}, {}
+        ui = {
+            "title": self._title,
+            "artist": self._artist,
+            "app": smtc.get("app") or "",
+            "lyric_lines": len(self._lyrics),
+            "lyric_idx": self._lyric_idx,
+            "lyric_offset": round(float(self._lyric_offset), 3),
+            "output_latency_ms": round(float(self._output_latency_ms), 2),
+            "playing": bool(self._media_playing),
+            "pos_sec": round(float(self._pos_sec), 3),
+            "fullscreen": bool(self._is_fullscreen),
+            "click_through": bool(self.click_through),
+            "cover_placeholder": bool(self._cover_placeholder),
+            "fps": round(float(getattr(self.widget, "fps", 0.0) or 0.0), 1),
+        }
+        config = {
+            "gains": dict(self._layer_gains),
+            "audio_device": self._audio_device_pref,
+            "low_power": bool(self._low_power),
+            "output_latency_ms": round(float(self._output_latency_ms), 2),
+            "lyric_sources": list(self._lyric_sources),
+        }
+        tokens = {}
+        try:
+            import netease
+            tokens = {
+                "netease": bool(netease.token_configured()),
+                "spotify": bool(netease.spotify_token_configured()),
+            }
+        except Exception:
+            pass
+        extra = {}
+        try:
+            cache_dir = os.path.join(_base_dir(), "lrc_cache")
+            count = 0
+            for _root, _dirs, files in os.walk(cache_dir):
+                count += len(files)
+            extra["lyric_cache_files"] = count
+        except Exception:
+            pass
+        try:
+            if self._icon_path and os.path.exists(self._icon_path):
+                extra["icon_bytes"] = os.path.getsize(self._icon_path)
+        except Exception:
+            pass
+        return diagnostics.collect_diagnostics(
+            APP_VERSION, _base_dir(), smtc=smtc, local=local, ui=ui,
+            config=config, tokens=tokens, extra=extra)
+
+    def _open_data_dir(self):
+        try:
+            os.startfile(_base_dir())
         except Exception:
             pass
 
@@ -623,7 +896,17 @@ class VizWindow(QMainWindow):
                     self._apply_gains, self._save_config,
                     self._apply_audio_device, self._apply_low_power,
                     self._apply_lyric_sources, on_refresh=self._manual_retry,
-                    on_output_latency=self._apply_output_latency)
+                    on_output_latency=self._apply_output_latency,
+                    on_check_updates=self._check_for_updates,
+                    on_diagnostics=self._diagnostics_payload,
+                    on_open_data_dir=self._open_data_dir)
+                try:
+                    if self._update_result is not None:
+                        self._tuner.set_update_result(self._update_result)
+                    elif self._update_inflight:
+                        self._tuner.set_update_checking()
+                except Exception:
+                    pass
             if self._tuner.isVisible():
                 self._tuner.hide()
             else:
@@ -1696,6 +1979,24 @@ class VizWindow(QMainWindow):
         try:
             self._wake_ui()
             k = event.key()
+            mods = event.modifiers()
+            ctrl_alt = bool(
+                mods & (Qt.KeyboardModifier.ControlModifier
+                        | Qt.KeyboardModifier.AltModifier
+                        | Qt.KeyboardModifier.MetaModifier))
+            keypad = bool(mods & Qt.KeyboardModifier.KeypadModifier)
+            if not event.isAutoRepeat():
+                # Media keys only while Melora has focus; the global variants
+                # require Ctrl+Alt so typing a space elsewhere is never taken.
+                if k == Qt.Key.Key_Space and not ctrl_alt:
+                    self._media_action("toggle")
+                    return
+                if keypad and k in (Qt.Key.Key_4, Qt.Key.Key_Left):
+                    self._media_action("prev")
+                    return
+                if keypad and k in (Qt.Key.Key_6, Qt.Key.Key_Right):
+                    self._media_action("next")
+                    return
             if k == Qt.Key.Key_Escape:
                 if self.click_through:
                     self._toggle_lock(False)
@@ -1813,6 +2114,10 @@ class VizWindow(QMainWindow):
         try:
             if getattr(self, "_rescue_timer", None) is not None:
                 self._rescue_timer.stop()
+            if getattr(self, "_bg_timer", None) is not None:
+                self._bg_timer.stop()
+            if getattr(self, "_update_timer", None) is not None:
+                self._update_timer.stop()
         except Exception:
             pass
         try:
@@ -2261,11 +2566,9 @@ def _run_probe():
         state = smtc_state.get_state()
         if isinstance(state.get("art"), (bytes, bytearray)):
             state["art"] = "<%d bytes>" % len(state["art"])
-        payload = {
-            "time": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "smtc": state,
-            "local": player_local.snapshot(),
-        }
+        payload = diagnostics.collect_diagnostics(
+            APP_VERSION, _base_dir(), smtc=state,
+            local=player_local.snapshot())
         tmp = out_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
@@ -2295,6 +2598,7 @@ def run() -> int:
     fmt = QSurfaceFormat()
     fmt.setSwapInterval(1)          # vsync → steady 60fps
     QSurfaceFormat.setDefaultFormat(fmt)
+    _set_app_user_model_id()
     app = QApplication(sys.argv)
     lang = os.environ.get("MELORA_LANG", "").strip()
     if "--lang" in sys.argv:
@@ -2304,6 +2608,9 @@ def run() -> int:
             pass
     i18n.set_language(lang) if lang else i18n.detect_language()
     app.setApplicationName("Melora")
+    _icon = _load_app_icon()
+    if not _icon.isNull():
+        app.setWindowIcon(_icon)
     win = VizWindow()
     win.show()
     # Start media/player watchers only after the main window exists.  This

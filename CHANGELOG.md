@@ -1,5 +1,52 @@
 # 更新记录
 
+## v1.2.0 — 2026-12-31
+
+**我的当前状态：v1.2.0 可用。我在 Windows 10 22H2（Build 19045）64 位上验证过；没有做代码签名；Windows 11 / 多屏混合 DPI 仍未实测。**
+
+### 新图标与统一
+
+- 换成「M 轨道」：深空渐变底 + 发光 M + 中心星点 + 粒子环（`assets/melora.ico`，另导出 `assets/melora.png` 512px）。这套图标来自我看到的实际画面和 Melora 的首字母，不再用原来的漩涡和手绘橙色 ♪。
+- exe、安装器、快捷方式、窗口、托盘现在共用同一枚图标；托盘只在资源缺失时才回退到手绘图标。ICO 包含 16/20/24/32/40/48/64/128/256 九个尺寸，并设置 `AppUserModelID = hz4922204.Melora`，让任务栏固定和分组使用同一个图标。
+
+### 轻量媒体快捷键
+
+- 窗口聚焦时：`Space` 播放/暂停，小键盘 `4`/`6` 上一首/下一首。全局（任何窗口下）：`Ctrl+Alt+Space` 播放/暂停，`Ctrl+Alt+小键盘 4`/`6` 上一首/下一首。不添加常驻按钮或歌单界面；按住按键不会连发（窗口内忽略 auto-repeat，全局用按下/松开边沿）。
+- 控制只针对当前播放器：优先调用它的 SMTC 传输控制（`try_toggle_play_pause_async` / `try_skip_next_async` / `try_skip_previous_async`）；有多个播放器时按“当前曲目 + 播放器 + 是否播放”匹配会话，匹配不到就不猜别的会话。
+- 本机网易云 3.1.45.205680 实测播放时也没有 SMTC 会话：这种情况下回退到系统媒体键（`VK_MEDIA_PLAY_PAUSE` / `NEXT` / `PREV`），并且只在没有其它媒体会话正在播放时回退；实测 QQ 后台暂停（有会话、状态 5）时媒体键仍然到达正在播放的网易云，QQ 保持暂停。有其它播放器正在播放时不会冒险发送媒体键，避免误控。HUD 短暂显示“已暂停 / 已播放 / 已切换播放状态 / 上一首 / 下一首”，失败时显示“当前播放器没有响应媒体控制”。
+
+### 关于 / 更新 / 诊断
+
+- 设置面板新增「关于」：显示新图标、版本号（来自新的 `melora_version.py`）；启动约 6 秒后在后台检查一次 GitHub 最新 Release，只有发现新版才在 HUD 短暂提示，不弹窗、不阻塞；也可手动“检查更新 / 打开发布页”。更新检查只访问 GitHub 公开 API，不发送账号、令牌或播放内容；离线、超时、限流或返回异常只在手动检查时显示原因。
+- 设置面板新增「诊断」：当前播放器、本地时钟、歌词行数/当前行/单曲偏移/全局延迟、音频设备、低功耗、歌词源、令牌是否已配置（只有布尔值）和歌词缓存文件数；可刷新、导出 JSON、打开数据目录。导出只写版本、状态、配置摘要与计数，不含令牌、歌词正文或封面字节。
+- `--probe` 输出的 JSON 增加 `version`、`platform`、`config`、`tokens`、`ui`、`extra` 字段，并保留原来的 `time` / `smtc` / `local`；GUI 里的诊断导出用同一套结构（`diagnostics.collect_diagnostics`）。`player_local.snapshot()` 增加可选 `max_age`，GUI 用 2.5 秒，探针仍用 10 秒。
+
+### 测试与工程
+
+- 新增 `updates.py`、`diagnostics.py`、`melora_version.py` 及 `tests/test_updates.py`、`tests/test_diagnostics.py`、`tests/test_release_metadata.py`、`tests/test_media_control.py`；离线测试从 37 项增加到 **66 项**。
+- 新增 `.github/workflows/tests.yml`：在 `windows-latest` 上跑离线测试、`layer_selfcheck.py`、`native/verify_native.py` 和字节编译。仓库第一次有 CI。
+- 新增 `installer/release.ps1` 和 `installer/make_zip.py`：校验版本/工作区/标签、更新 `melora_version.py` 与 `installer/Melora.iss`、跑测试、构建安装包、生成免安装版和源码包、算 SHA-256、提交/打 tag/推送并创建 GitHub Release；`-BuildOnly` 只构建不上传。发布说明默认从 `CHANGELOG.md` 的 `## vX.Y.Z` 段落提取，也可用 `-NotesFile` 指定。
+- `README`、`README.zh-CN.md`、`docs/API.md`、`installer/README.md` 同步更新；修复了 `main.py` 里未使用的 `QFontMetricsF` 导入。
+
+### 验证（2026-12-31）
+
+- `python -m unittest discover -s tests`：**66 项全部通过**；`layer_selfcheck.py` 6/6；`native/verify_native.py` 通过（最大顶点误差 `3.34e-5`、拖尾误差 `2.65e-6`）；pyflakes 无输出。
+- 真实 Melora 窗口 + 真实设置面板（`_audit/live_v112_check.py`）27 项检查全部通过：窗口/托盘图标加载、ICO 九种尺寸、AppUserModelID、四个设置页签、关于页图标与版本、自动更新检查（发布前当前 1.1.1 已是最新）、手动检查、诊断面板与 JSON 导出、窗口内 `Space`/小键盘 `6`/`4` 映射、全局 `Ctrl+Alt+Space`/小键盘 `6`/`4` 映射。
+- 媒体控制实测：网易云《Give Me More (Just Rawer)》经系统媒体键回退连续暂停/继续、下一首（`Give Me More` → `i want`）和上一首（回到 `Give Me More`）；QQ 音乐 22.22 有 SMTC 会话时直接走 `try_toggle_play_pause_async`，暂停后恢复为播放成功。没有新增任何常驻媒体按钮。
+- 打包验证：`installer/release.ps1 -Version 1.1.1 -BuildOnly -SkipTests` 走通到产物和哈希：安装器 52,212,788 字节、SHA-256 `DE08F251E0BCD1DE5C608176F0805BF26F76C30AC8E061F2DEDAC5693F052C36`；免安装 zip 75,863,373 字节、870 个文件、SHA-256 `F9111BF013930C135F5DF840BD03D0ACB6137EE8637FC88FDFB561E5B953DAD5`。从构建出的 `Melora.exe` 和 `Melora-Setup.exe` 提取的 32px 图标都是新的 M；打包版 `--probe` 正常输出 `version=1.1.1`、`platform` 以及保留的 `smtc` / `local`。验证后已把 `release/` 恢复为官方 v1.1.1 文件（安装器 51,841,634 字节、`4769F9…`），没有提交、推送、打 tag 或上传。
+- 诊断导出实机文件见 `_audit/live_v112_diagnostics.json`；窗口/图标与检查记录见 `_audit/live_v112_check.json`。
+
+### 仍未解决
+
+- 网易云 3.1.45 没有 SMTC 会话，媒体控制走系统媒体键；如果同时有其它播放器正在播放，这个回退会被跳过并提示失败（后台暂停的会话不阻挡）。
+- QQ 的窗口回退仍是秒级；QQ 的下一首/上一首在只有一首歌的测试列表里无法确认效果（SMTC 的 skip 调用返回成功）。
+- 酷我 9.6.0.0 暂停时拖动仍要恢复播放才更新；网易云特征码只验证 3.1.45.205680；Windows 11 / 多屏混合 DPI 仍未实测；程序仍未签名。
+- `docs/preview.png` 的占位封面仍是旧图标同款的漩涡。
+
+### English summary
+
+I released Melora v1.2.0. This release brings a new "M orbit" icon (dark aurora tile, glowing M, central star and particle ring) shared by the exe, installer, shortcuts, window and tray, with nine ICO sizes and an AppUserModelID; lightweight media hotkeys (window-focused Space / numpad 4–6, global Ctrl+Alt+Space / Ctrl+Alt+numpad 4–6) with no playlist or persistent buttons, using the current player's SMTC transport controls and a guarded system-media-key fallback for players without a session (NetEase 3.1.45 in my testing); a Settings → About tab with the version and a quiet automatic GitHub release check; a Settings → Diagnostics tab with a sanitised summary and JSON export; GitHub Actions offline tests; and a PowerShell release script. The offline suite is now 66 tests, all passing, and a live window check passed 27 items including real NetEase pause/resume/previous/next and both hotkey layers.
+
 ## v1.1.1 — 2026-12-30
 
 **我的当前状态：v1.1.1 可用。我在 Windows 10 22H2（Build 19045）64 位上验证过；没有做代码签名；Windows 11 / 多屏混合 DPI 仍未实测。**

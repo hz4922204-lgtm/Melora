@@ -109,12 +109,12 @@ def get_qq_progress(max_age: float = 1.5) -> Optional[dict]:
     return _fresh(_qq, max_age)
 
 
-def snapshot() -> Dict[str, Optional[dict]]:
-    """Diagnostic view used by the verification harness."""
-    return {"kugou": get_kugou_progress(10.0),
-            "kuwo": get_kuwo_position(10.0),
-            "netease": get_netease_position(10.0),
-            "qq": get_qq_progress(10.0)}
+def snapshot(max_age: float = 10.0) -> Dict[str, Optional[dict]]:
+    """Diagnostic view used by the verification harness and diagnostics UI."""
+    return {"kugou": get_kugou_progress(max_age),
+            "kuwo": get_kuwo_position(max_age),
+            "netease": get_netease_position(max_age),
+            "qq": get_qq_progress(max_age)}
 
 
 class _PlaybackTracker:

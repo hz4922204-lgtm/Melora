@@ -1,26 +1,39 @@
 # Melora
 
+<img src="assets/melora.png" width="88" align="right" alt="Melora icon">
+
 A Windows desktop music visualizer I built. It captures system output, reads the current track from the Windows media session, and turns the audio into a GPU particle ring with synced lyrics and cover-derived colour.
 
 [简体中文](README.zh-CN.md)
 
 ![Melora demo](docs/demo.gif)
 
-[Demo video (1080p)](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.1.1/Melora-demo-1080p.mp4) · [Vertical 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.1.1/Melora-demo-vertical-1080x1920.mp4). The demo uses an original synthetic track and original cover artwork.
+[Demo video (1080p)](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.2.0/Melora-demo-1080p.mp4) · [Vertical 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.2.0/Melora-demo-vertical-1080x1920.mp4). The demo uses an original synthetic track and original cover artwork.
 
 ## Current status
 
-**v1.1.1 · 2026-12-30 · Available**
+**v1.2.0 · 2026-12-31 · Available**
 
 - Platform: targets Windows 10 / 11 64-bit; I tested it on Windows 10 22H2 (Build 19045).
 - Download: [GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest).
-- What I changed in this release: I added a global output-delay compensation (Settings → Tuner → Lyric sync, ±1000 ms; it shifts only the lyric clock, never the audio), fixed `L` anchoring drifting ahead on repeated presses, and made KuGou and QQ keep supplying local progress while their windows are minimised or hidden to the tray. The fullscreen/portrait cover fixes, NetEase's read-only engine clock and the local player fallbacks from the previous release are retained. The render formulas, shaders, particle counts and HUD/UI layout stay unchanged; the narrow-window cover position and size follow the previous display fix.
+- What I changed in this release: a new icon (dark aurora tile, glowing M, central star and particle ring) shared by the exe, installer, shortcuts, window and tray; lightweight media hotkeys (Space / numpad 4 and 6 when focused; Ctrl+Alt+Space / Ctrl+Alt+numpad 4 and 6 globally), with no persistent buttons or playlist UI; Settings → About (version, quiet automatic update check) and Settings → Diagnostics (state panel and JSON export); plus GitHub Actions tests and a release script. The lyric clock, global delay compensation and local player fallbacks from v1.1.1 are retained. The render formulas, shaders, particle counts and HUD layout stay unchanged.
 - Players I support: NetEase Cloud Music, QQ Music, Kugou, Kuwo, Spotify, Apple Music, Amazon Music and any other player that publishes SMTC.
-- What I have actually tested: NetEase Cloud Music 3.1.45.205680 (read-only engine clock on a build with no usable SMTC timeline; real mouse seeks while playing, pause, a seek while paused and resume were verified against a live Melora window), QQ Music 22.22 (SMTC playback and pause; window time labels also readable when minimised or hidden to the tray), Kugou 20.1.71.28046 (UIA progress slider playback and pause; still readable when minimised or hidden to the tray) and Kuwo 9.6.0.0_W1 (PlayerCore read-only position). Late-lyric, pause/resume and seek re-anchoring are covered by regression tests.
+- What I have actually tested: NetEase Cloud Music 3.1.45.205680 (read-only engine clock on a build with no usable SMTC timeline; real mouse seeks while playing, pause, a seek while paused and resume were verified against a live Melora window; media hotkeys paused/resumed and changed tracks through the system media key), QQ Music 22.22 (SMTC playback and pause plus media control; window time labels also readable when minimised or hidden to the tray), Kugou 20.1.71.28046 (UIA progress slider playback and pause; still readable when minimised or hidden to the tray) and Kuwo 9.6.0.0_W1 (PlayerCore read-only position). The About/Diagnostics tabs, update checks, diagnostics export and both hotkey layers were verified in a live window; 66 offline tests.
 - Spotify, Amazon Music and Apple Music: I installed and wired them up, but real playback requires signing in to each account; I do not have post-login playback results yet.
-- Limits I know about (v1.1.1 installer): NetEase's read-only clock depends on the signature of the tested 3.1.45.205680 build and falls back if the client changes; QQ's window-time fallback is second-resolution (SMTC still wins when its timeline is usable, and the labels also work while the window is minimised or hidden); KuGou's UIA slider stays readable while its main window is minimised or hidden to the tray, and falls back to the last position plus the monotonic clock if the window is gone or UIA is unavailable; Kuwo 9.6.0.0 writes a paused seek to PlayerCore only when playback resumes; my builds are unsigned. I verified the display fixes on Windows 10 1920x1080; the pre-merge Windows 11 single-display check is recorded in the fix notes, I have not re-tested Windows 11 myself, and mixed-DPI multi-monitor setups are untested.
+- Limits I know about (v1.2.0 installer): NetEase's read-only clock depends on the signature of the tested 3.1.45.205680 build and falls back if the client changes; QQ's window-time fallback is second-resolution (SMTC still wins when its timeline is usable, and the labels also work while the window is minimised or hidden); KuGou's UIA slider stays readable while its main window is minimised or hidden to the tray, and falls back to the last position plus the monotonic clock if the window is gone or UIA is unavailable; Kuwo 9.6.0.0 writes a paused seek to PlayerCore only when playback resumes; the automatic update check needs the GitHub API and fails silently offline or when rate-limited; media hotkeys control the current player only and have no playlist browser; my builds are unsigned. I verified the display fixes on Windows 10 1920x1080; the pre-merge Windows 11 single-display check is recorded in the fix notes, I have not re-tested Windows 11 myself, and mixed-DPI multi-monitor setups are untested.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full change list.
+
+## v1.2.0 changes (2026-12-31)
+
+This release ships the following changes; download links and SHA-256 hashes are on the [v1.2.0 release](https://github.com/hz4922204-lgtm/Melora/releases/tag/v1.2.0):
+
+- New icon: a dark aurora tile with a glowing M, a central star and a particle ring. It is now used by the exe, installer, shortcuts, window and tray (the tray used to be a hand-drawn orange note). The ICO includes 16/20/24/32/40/48/64/128/256px frames, and an AppUserModelID keeps the taskbar pin/group on the same icon.
+- Lightweight media hotkeys: with Melora focused, `Space` toggles play/pause, numpad `4`/`6` goes previous/next. Globally, use `Ctrl+Alt+Space` and `Ctrl+Alt+numpad 4/6`. There are no persistent buttons or playlist UI. Control goes through the current player's SMTC transport controls first; NetEase 3.1.45 in my testing exposes no SMTC session, so that case falls back to the system media key, and only when no other media session is actually playing (a paused QQ session did not block the fallback), so it cannot silently control a different player.
+- Settings → About: shows the icon and version; a quiet check runs about six seconds after startup and only a newer release produces a brief HUD hint (never a popup); there are manual “Check for updates” and “Open releases” buttons.
+- Settings → Diagnostics: a live summary of the current player, local clocks, lyrics and audio; export a JSON that never contains tokens, lyric text or covers; open the data folder. `--probe` JSON now also includes version, platform, a settings summary and related fields while keeping `smtc` / `local`.
+- Engineering: `.github/workflows/tests.yml` runs the offline tests, layer self-check and native frame comparison on Windows; `installer/release.ps1` bumps the version, tests, builds the installer and zips, computes SHA-256, commits, tags, pushes and creates the GitHub release (`-BuildOnly` stops after the build).
+- Verification: the offline suite grew from 37 to **66 tests**, all passing. A live window verified the window and global hotkeys, real NetEase pause/resume/next/previous, automatic and manual update checks, and the diagnostics panel plus export.
 
 ## Features
 
@@ -33,6 +46,8 @@ See [CHANGELOG.md](CHANGELOG.md) for the full change list.
 - Lyric sources: NetEase Cloud Music, Kugou, Kuwo, QQ Music, LRCLIB, Spotify, Apple Music and Amazon Music.
 - Local fallbacks for players with incomplete media sessions: a read-only KuGou UI Automation clock (still readable while minimised or hidden to the tray), a version-gated Kuwo PlayerCore reader, a read-only NetEase engine-clock reader (signature scan of `cloudmusic.dll`; no writes or injection) and a QQ window-time-label fallback for builds whose SMTC timeline is missing (also readable while minimised or hidden). The local samplers detect pauses/resumes and seek jumps, and issue an explicit sequence number so the lyric clock re-anchors immediately after a seek. A playing local clock takes priority over a paused SMTC session left open in another player.
 - Settings panel: channel gains, presets, output device, low-power mode, global output-delay compensation, lyric-source switches, live source tests and token import.
+- About and Diagnostics settings tabs: version, manual/automatic update checks, a current-state panel and diagnostics JSON export.
+- Lightweight media hotkeys: Space and numpad track controls, with no playlist or persistent media buttons.
 
 ## Requirements
 
@@ -95,10 +110,16 @@ The setting panel and HUD follow the detected language. Lyric content itself is 
 | `Esc` | Leave fullscreen/unlock, or close in window mode |
 | `Ctrl+Alt+Q` | Quit |
 | Tray menu | Show/unlock, settings, fetch lyrics + cover, exit fullscreen, quit |
+| `Space` (Melora focused) | Play / pause |
+| Numpad `4` / `6` (Melora focused) | Previous / next track |
+| `Ctrl+Alt+Space` (any window) | Play / pause |
+| `Ctrl+Alt+numpad 4` / `6` (any window) | Previous / next track |
 
 Global hotkeys keep working while the visualizer is locked. The top bar and HUD appear on mouse movement and hide again after idle.
 
 If lyrics are consistently early or late relative to what you hear, open Settings → Tuner → Lyric sync and set "Global output delay": positive values delay the lyrics, negative values advance them, range ±1000 ms, 0 turns it off. It shifts only the lyric clock, never the audio, and applies to every song. `L` now anchors the current line's start at the moment you press it, so repeated presses no longer drift ahead.
+
+Media hotkeys control the current player only: they use the player's SMTC transport controls when available. NetEase 3.1.45 exposes no SMTC session on this machine, so that case uses the system media key, and only while no other media session is actually playing (with QQ paused in the background, the media key still reached the playing NetEase), avoiding control of a different player. With NumLock off, numpad 4/6 is treated as the arrow-key equivalent. Pressing `Space` or a global combo briefly shows “Paused / Playing / Playback toggled / Previous track / Next track” in the HUD; a player that does not accept media control reports a failure instead of faking mouse clicks.
 
 ## Lyric sources
 
@@ -143,8 +164,9 @@ Melora stores these local files:
 - `lrc_cache/` — lyric and cover cache.
 - `viz_config.json` — gains, audio device, low-power mode, global output delay and lyric-source selection.
 - `lyric_offsets.json` — per-song lyric timing offsets.
+- Diagnostics JSON: exported from Settings → Diagnostics to a path you choose, default name `melora_diagnostics_<time>.json`; it contains the version, state, a settings summary and cache counts, never tokens, lyric text or covers.
 
-Delete `viz_config.json` to reset settings. There is no telemetry; network access happens only when fetching lyrics, covers and catalogue data.
+Delete `viz_config.json` to reset settings. There is no telemetry; network access happens only when fetching lyrics, covers and catalogue data, and when checking for updates. The update check reads only the public GitHub API and sends no account data, tokens or playback content.
 
 ## Known limits
 
@@ -153,6 +175,9 @@ Delete `viz_config.json` to reset settings. There is no telemetry; network acces
 - When every enabled source misses a song, the HUD reports that no lyrics were found. Press `R` to retry or `Y` for candidate versions.
 - Sources without word timing only provide line-level progress.
 - Third-party services can change or be region-limited; no source can guarantee every track on every network.
+- The automatic update check needs the GitHub API; offline or rate-limited requests fail silently while a manual check shows the reason.
+- Media hotkeys only switch the current track; there is no playlist browser. If the player supports no SMTC transport control and another media session is actively playing, Melora does not risk a system-media-key fallback and reports that the player did not respond.
+- The placeholder cover in `docs/preview.png` is still the old swirl from the previous icon (no visual assets were changed in this release).
 
 ## Project layout
 
@@ -162,16 +187,21 @@ gl_viz.py           OpenGL particle renderer
 audio.py            WASAPI loopback and spectral analysis
 netease.py          lyric/cover lookup and matching cache
 smtc_state.py       SMTC session and album-art reader
+melora_version.py   app version (kept in sync with installer/Melora.iss)
+updates.py          GitHub release update check (public API, read-only)
+diagnostics.py      diagnostics snapshot, sanitising, summary and export
 palette.py          cover palette extraction
 widgets.py          top bar
 tuner.py            settings panel
 i18n.py             Chinese/English UI selection
 layer_selfcheck.py  offline synthetic checks
-tests/              display, lyric-clock and multi-player sync regression tests
+tests/              display, lyric clock, player sync, updates and diagnostics tests
 启动.bat             source launcher for the OpenGL galaxy
 launch.vbs          console-free launcher used by shortcuts
-installer/          Inno Setup installer script and build script
-assets/melora.ico   application/shortcut icon
+installer/          Inno Setup installer, build script and release.ps1
+.github/workflows/  Windows offline-test CI
+assets/melora.ico   app/shortcut/window/tray icon (16–256px frames)
+assets/melora.png   512px icon (About tab and docs)
 ```
 
 ## License

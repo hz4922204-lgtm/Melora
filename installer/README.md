@@ -21,6 +21,31 @@ Pass `-InnoSetupCompiler` if `ISCC.exe` is not in the default locations.
 The script runs PyInstaller, stages the runtime files, and writes
 `release\Melora-Setup.exe`.
 
+## Release
+
+From the repository root, with a clean `main` that contains `origin/main`
+(local release commits may be ahead) and `gh` logged in:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installer\release.ps1 -Version 1.2.0
+```
+
+The script checks the version/tag/working tree, reads release notes from the
+`## v1.2.0` section of `CHANGELOG.md` (or `-NotesFile`), updates
+`melora_version.py` and `installer/Melora.iss` together, runs the offline
+tests, layer self-check and native check, builds `Melora-Setup.exe`, creates
+`Melora-v1.2.0-Windows-Standalone.zip` and the git-archive source zip,
+computes SHA-256, commits and tags `v1.2.0`, pushes `main` and the tag, and
+creates the GitHub release with the installer, both zips and any existing demo
+videos.  A `## 下载与校验` section with each asset's size and SHA-256 is
+appended to the release notes automatically.  `-BuildOnly` stops after the installer and standalone zip (nothing is
+committed, pushed or uploaded); `-SkipTests` skips the test step; `-Python`
+and `-GhCli` override the executable paths.
+
+`make_zip.py` is the standalone-zip helper used by the release script; it
+writes forward-slash entries without directory entries, matching the previous
+releases.
+
 ## Behaviour
 
 - Installs per user to `%LOCALAPPDATA%\Programs\Melora`, without administrator

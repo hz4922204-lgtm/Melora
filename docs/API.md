@@ -20,7 +20,13 @@
 Melora.exe --probe current_state.json
 ```
 
-JSON 包含 `smtc`（播放器会话、选择结果）以及 `local.kugou`、`local.kuwo`、`local.netease`、`local.qq`（UIA / PlayerCore / `cloudmusic.dll` 只读采样）。本地采样里的 `seek_seq` 是“跳转序号”：播放器进度发生正常播放无法解释的变化时递增，主程序据此立即重新对齐歌词时钟，不再等待两次轮询。调试独立版时不需要额外的控制台构建。
+JSON 包含 `time`、`version`、`platform`、`base_dir`，以及 `smtc`（播放器会话、选择结果）和 `local.kugou`、`local.kuwo`、`local.netease`、`local.qq`（UIA / PlayerCore / `cloudmusic.dll` 只读采样）。另外有 `config`（增益、设备、低功耗、延迟、歌词源摘要）、`tokens`（只有是否已配置的布尔值）、`ui`（`--probe` 时为空对象，GUI 导出时是窗口状态）和 `extra`（例如歌词缓存文件数）。本地采样里的 `seek_seq` 是“跳转序号”：播放器进度发生正常播放无法解释的变化时递增，主程序据此立即重新对齐歌词时钟，不再等待两次轮询。调试独立版时不需要额外的控制台构建。
+
+### 媒体快捷键与诊断导出（v1.2.0）
+
+窗口聚焦时 `Space` 播放/暂停、小键盘 `4` / `6` 上一首/下一首；任何窗口下 `Ctrl+Alt+Space`、`Ctrl+Alt+小键盘 4` / `6` 使用同一组动作。主程序不调用播放器私有接口：`smtc_state.control(action)` 先按当前曲目、播放器和播放状态选择匹配的 SMTC 会话，再调用 `try_toggle_play_pause_async` / `try_skip_next_async` / `try_skip_previous_async`。如果系统里**没有任何 SMTC 会话**（本机网易云 3.1.45 实测如此），或者有会话但都不匹配当前曲目、且没有其它会话正在播放，就回退到 `VK_MEDIA_PLAY_PAUSE` / `VK_MEDIA_NEXT_TRACK` / `VK_MEDIA_PREV_TRACK`；匹配不到当前曲目、且另一个会话正在播放时不会猜测或发送媒体键，避免误控别的播放器。实测 QQ 后台暂停（有会话）时媒体键仍到达正在播放的网易云，QQ 保持暂停。小键盘 NumLock 关闭时，全局和窗口内都会同时识别 `VK_LEFT` / `VK_RIGHT`（或 Qt 的小键盘左右键）。
+
+设置 → 诊断 使用 `diagnostics.collect_diagnostics` 生成与 `--probe` 相同的结构，并可用 `diagnostics.save_json` 导出；`sanitize()` 会把 `art` 等字节替换为长度标记、截断过长字符串并丢弃名字含 token / password / secret 的键。令牌字段只有布尔值；歌词正文和封面不会被写入诊断文件。
 
 ## 2. 播放器读取链路
 
@@ -261,6 +267,8 @@ lrc_cache\            歌词条目 JSON 与 covers\ 封面文件
 | iTunes | 12.13.9.1 | 我已安装；之前验证过 SMTC 与 Apple 目录封面链路 |
 | Spotify | 1.3.14.3042 | 我已安装；目前没有登录后的 SMTC 实时播放实测数据 |
 | Amazon Music | 9.4.0.2386 | 我已安装，播放需要登录；歌词走 LRCLIB |
+| 媒体快捷键 | v1.2.0 | 窗口内 `Space` / 小键盘 `4` / `6` 和全局 `Ctrl+Alt+Space` / `Ctrl+Alt+小键盘 4` / `6` 在真实 Melora 窗口验证；网易云 3.1.45 没有 SMTC 会话，经系统媒体键完成暂停、继续、下一首和上一首；QQ 音乐 22.22 有 SMTC 会话时直接调用会话的 toggle，从暂停恢复播放成功 |
+| 更新检查与诊断 | v1.2.0 | 自动和手动检查都从 GitHub 取到当时的 `v1.1.1` 并判定已是最新（发布前）；设置 → 诊断 面板与 JSON 导出实测通过（`_audit/live_v112_check.py` / `live_v112_diagnostics.json`） |
 
 ## 6. 实现参考
 

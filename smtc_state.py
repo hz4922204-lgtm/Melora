@@ -8,6 +8,7 @@ live playback position without depending on wall-clock adjustments.
 import threading
 import time
 import re
+import os
 
 _state = {
     "title": "", "artist": "", "playing": False, "pos": 0.0,
@@ -29,6 +30,242 @@ _local_key_at = 0.0
 def get_state():
     with _lock:
         return dict(_state)
+
+
+_MEDIA_KEYS = {"toggle": 0xB3, "next": 0xB0, "prev": 0xB1}
+_CONTROL_MEMORY = 900.0
+_last_control = {"app": "", "key": "", "kind": "", "at": 0.0}
+
+
+def _send_media_key(action):
+    """System media key fallback for builds that publish no media session."""
+    if os.name != "nt":
+        return False
+    key = _MEDIA_KEYS.get(action)
+    if not key:
+        return False
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        user32.keybd_event(key, 0, 0, 0)
+        time.sleep(0.06)
+        user32.keybd_event(key, 0, 2, 0)
+        return True
+    except Exception:
+        return False
+
+
+def _state_has_track():
+    state = get_state()
+    return bool((state.get("title") or "").strip()
+                or (state.get("app") or "").strip())
+
+
+def control(action, lock_timeout=2.5):
+    """Play/pause, previous or next on the player Melora is tracking.
+
+    Players that expose transport controls through their Windows media session
+    are controlled directly.  Some builds (NetEase 3.1.45 in my testing) play
+    without publishing any media session at all; when there is no session to
+    target, a system media key is sent instead.  The media-key fallback is
+    skipped when another player's session is actively playing, so a keypress
+    cannot silently control a different player.  Returns True when a command
+    was delivered.
+    Safe to call from a worker thread.
+    """
+    if action not in ("toggle", "next", "prev"):
+        return False
+    if os.name != "nt":
+        return False
+    try:
+        import asyncio
+    except Exception:
+        return False
+    if not _poll_lock.acquire(timeout=lock_timeout):
+        return False
+    try:
+        result = asyncio.run(_control_async(action))
+    except Exception:
+        return False
+    finally:
+        _poll_lock.release()
+    if not result:
+        return False
+    ok, app, key, kind = result
+    if ok:
+        with _lock:
+            _last_control.update({"app": app or "", "key": key or "",
+                                  "kind": kind or "", "at": time.monotonic()})
+    return bool(ok)
+
+
+def _session_playing(session):
+    try:
+        status = str(session.get_playback_info().playback_status)
+        return "PLAYING" in status.upper() or status.strip() == "4"
+    except Exception:
+        return False
+
+
+def _best_session(metas, app, key):
+    """Pick the session matching the app and/or track; never guess."""
+    app = (app or "").strip().lower()
+    key = (key or "").strip()
+    best = None
+    best_score = 0
+    for meta in metas:
+        score = 0
+        if app and meta["app"].lower() == app:
+            score += 2
+        if key and meta["key"] == key:
+            score += 4
+        if score > best_score:
+            best_score = score
+            best = meta
+    return best
+
+
+def _local_provider_alive(app):
+    """Whether a local-only player (no SMTC session) still reports a sample."""
+    low = (app or "").strip().lower()
+    if not low:
+        return False
+    try:
+        import player_local
+        if "cloudmusic" in low:
+            return player_local.get_netease_position(6.0) is not None
+        if "qqmusic" in low:
+            return player_local.get_qq_progress(6.0) is not None
+        if "kugou" in low:
+            return player_local.get_kugou_progress(6.0) is not None
+        if "kuwo" in low or "kwservice" in low:
+            return player_local.get_kuwo_position(6.0) is not None
+    except Exception:
+        pass
+    return False
+
+
+async def _invoke_session(session, action):
+    try:
+        if action == "toggle":
+            return bool(await session.try_toggle_play_pause_async())
+        if action == "next":
+            return bool(await session.try_skip_next_async())
+        if action == "prev":
+            return bool(await session.try_skip_previous_async())
+    except Exception:
+        pass
+    return False
+
+
+async def _control_async(action):
+    try:
+        import winsdk.windows.media.control as wmc
+    except Exception:
+        wmc = None
+    sessions = []
+    if wmc is not None:
+        try:
+            mgr = await wmc.GlobalSystemMediaTransportControlsSessionManager \
+                .request_async()
+            sessions = list(mgr.get_sessions())
+        except Exception:
+            sessions = []
+
+    state = get_state()
+    state_app = (state.get("app") or "").strip()
+    state_key = (state.get("key") or "").strip()
+    state_playing = bool(state.get("playing"))
+    now = time.monotonic()
+    last = dict(_last_control)
+    last_fresh = bool(last.get("app")
+                      and (now - float(last.get("at") or 0.0))
+                      <= _CONTROL_MEMORY)
+
+    metas = []
+    for session in sessions:
+        try:
+            app = (session.source_app_user_model_id or "").strip()
+        except Exception:
+            app = ""
+        key = ""
+        try:
+            props = await session.try_get_media_properties_async()
+            key = ((getattr(props, "title", "") or "").strip()
+                   + "|"
+                   + (getattr(props, "artist", "") or "").strip())
+            if key == "|":
+                key = ""
+        except Exception:
+            pass
+        metas.append({"session": session, "app": app, "key": key,
+                      "playing": _session_playing(session)})
+    any_playing = any(meta["playing"] for meta in metas)
+
+    def key_result(app, key):
+        if not (app or key):
+            return None
+        if not _send_media_key(action):
+            return None
+        return (True, app or "", key or "", "media_key")
+
+    async def use(meta):
+        ok = await _invoke_session(meta["session"], action)
+        return (True, meta["app"], meta["key"], "smtc") if ok else None
+
+    if not sessions:
+        # No media session at all: a system media key still reaches the
+        # tracked local player (verified with NetEase 3.1.45).  Keep the
+        # player we last controlled if it is still around; otherwise use the
+        # player Melora is currently showing.
+        if (last_fresh and last.get("kind") == "media_key"
+                and _local_provider_alive(last.get("app"))):
+            return key_result(last.get("app"), last.get("key"))
+        if _state_has_track():
+            return key_result(state_app, state_key)
+        return None
+
+    state_meta = _best_session(metas, state_app, state_key)
+    if state_playing:
+        if state_meta is not None:
+            res = await use(state_meta)
+            if res:
+                return res
+            # The matching session refused; a media key is safe only when
+            # no other player is playing.
+            if not any_playing:
+                return key_result(state_app, state_key)
+            return None
+        # A local-only player is actually playing.  Send a media key only if
+        # no other session is playing; paused sessions (QQ left open) do not
+        # block it.  In testing the media key still reached playing NetEase
+        # while QQ held a paused session.
+        if not any_playing and state_app:
+            return key_result(state_app, state_key)
+        return None
+
+    # Melora is showing a paused player.  Prefer the player we last
+    # controlled: after pausing NetEase, another player's paused SMTC session
+    # may become the "current" state, and Space should resume the player the
+    # user was actually using, not start the other one.
+    if last_fresh:
+        if (last.get("kind") == "media_key"
+                and _local_provider_alive(last.get("app"))
+                and not any_playing):
+            res = key_result(last.get("app"), last.get("key"))
+            if res:
+                return res
+        if last.get("kind") == "smtc":
+            meta = _best_session(metas, last.get("app"), last.get("key"))
+            if meta is not None:
+                res = await use(meta)
+                if res:
+                    return res
+    if state_meta is not None:
+        return await use(state_meta)
+    if not any_playing and state_app:
+        return key_result(state_app, state_key)
+    return None
 
 
 def start(on_change=None, interval=0.35):
