@@ -185,7 +185,7 @@ class _FetchBridge(QObject):
     """Carries worker-thread results back to the GUI thread."""
 
     sig_lyrics = pyqtSignal(str, object, str, object)   # key, lines, status, resolved
-    sig_cover = pyqtSignal(str, object)                # key, bytes or None
+    sig_cover = pyqtSignal(str, object, str)           # key, bytes or None, source
     sig_variants = pyqtSignal(str, object)             # key, candidate list
 
 
@@ -276,6 +276,9 @@ class VizWindow(QMainWindow):
         self._cover_key = ""
         self._cover_placeholder = False
         self._smtc_art_key = ""
+        # NetEase / QQ / Kugou / Kuwo can ship different artwork for the
+        # same recording; covers follow the active player's catalogue.
+        self._cover_source = ""
         self._artist = ""
         self._title = ""
         self._channel_values = {}
@@ -488,6 +491,12 @@ class VizWindow(QMainWindow):
         self._rec_watch_timer = QTimer(self)
         self._rec_watch_timer.timeout.connect(self._rec_watchdog)
         self._rec_watch_timer.start(300)
+        # The lyric HUD is a separate transparent window, so it is rendered
+        # to an image on the GUI thread and handed to the encoder while the
+        # recorder captures only Melora's main window.
+        self._rec_overlay_timer = QTimer(self)
+        self._rec_overlay_timer.setInterval(33)
+        self._rec_overlay_timer.timeout.connect(self._push_rec_overlay)
 
     # ---------------- safety: global rescue keys + tray + no topmost ----
     def _setup_safety(self):
@@ -881,32 +890,20 @@ class VizWindow(QMainWindow):
 
     def _recording_ui_state(self):
         """Snapshot used by Settings → Recording and diagnostics."""
-        monitor = {}
-        screen = None
-        screen_w, screen_h = 1920, 1080
         try:
-            monitor = (recorder.monitor_for_window(int(self.winId()))
-                       or recorder.default_monitor() or {})
-            screen = self._screen_for_monitor(monitor)
-            if screen is not None:
-                dpr = float(screen.devicePixelRatio() or 1.0)
-                geo = screen.geometry()
-                # Physical pixels drive the WGC frame and the output size.
-                if not (monitor.get("width") and monitor.get("height")):
-                    screen_w = max(2, int(round(geo.width() * dpr)))
-                    screen_h = max(2, int(round(geo.height() * dpr)))
-            if monitor.get("width"):
-                screen_w = int(monitor["width"])
-                screen_h = int(monitor["height"])
+            # The recorder captures Melora's own window, so its physical
+            # (device-pixel) size drives the source frame and resolution
+            # choices, not the monitor.
+            dpr = float(self.devicePixelRatioF() or 1.0)
+            window_w = max(2, int(round(self.width() * dpr)))
+            window_h = max(2, int(round(self.height() * dpr)))
         except Exception:
-            pass
-        device = str(monitor.get("device") or (
-            screen.name() if screen is not None else ""))
+            window_w, window_h = 1280, 720
         active = (self._recorder
                   if self._rec_state in ("starting", "recording", "stopping")
                   else None)
         if active is not None:
-            src_w, src_h = active.source_size or (screen_w, screen_h)
+            src_w, src_h = active.source_size or (window_w, window_h)
             target_w, target_h = active.target_size or recorder.target_size(
                 src_w, src_h, active.resolution)
             resolution = active.resolution
@@ -918,9 +915,9 @@ class VizWindow(QMainWindow):
                        if self._rec_state in ("recording", "stopping") else 0.0)
         else:
             resolution = recorder.effective_resolution(
-                self._record_resolution, screen_h)
+                self._record_resolution, window_h)
             target_w, target_h = recorder.target_size(
-                screen_w, screen_h, resolution)
+                window_w, window_h, resolution)
             directory = self._record_dir
             include_audio = bool(self._record_audio)
             output = ""
@@ -938,9 +935,11 @@ class VizWindow(QMainWindow):
             "audio_ok": audio_ok,
             "audio_requested": include_audio if active is None else bool(
                 active.include_audio),
-            "screen_w": int(screen_w),
-            "screen_h": int(screen_h),
-            "screen_name": device,
+            "source_w": int(src_w) if active is not None else int(window_w),
+            "source_h": int(src_h) if active is not None else int(window_h),
+            "source_label": tr("Melora 窗口", "Melora window"),
+            "window_w": int(window_w),
+            "window_h": int(window_h),
             "output": output,
             "elapsed": max(0.0, float(elapsed)),
             "last_error": self._rec_message,
@@ -1045,11 +1044,9 @@ class VizWindow(QMainWindow):
             self._notify_rec_ui()
             return
         self._notify_rec_ui()
-        # Give DWM a moment to apply the capture exclusion (and, on systems
-        # without WDA_EXCLUDEFROMCAPTURE, to show the prompt before capture
-        # starts; then the indicator is hidden for the whole recording).
-        delay = 180 if self._rec_excluded else 900
-        QTimer.singleShot(delay, self._begin_recording_worker)
+        # Window capture never includes the separate REC window; the display
+        # affinity flag is only a second line of defence for screen captures.
+        QTimer.singleShot(180, self._begin_recording_worker)
 
     def _abort_recording_start(self):
         """Closing the window while the prompt is still showing."""
@@ -1060,6 +1057,7 @@ class VizWindow(QMainWindow):
             pass
         self._recorder = None
         self._rec_state = "idle"
+        self._rec_overlay_timer.stop()
         if self._rec_indicator is not None:
             try:
                 self._rec_indicator.hide_indicator()
@@ -1076,13 +1074,6 @@ class VizWindow(QMainWindow):
         if self._close_after_record:
             self._abort_recording_start()
             return
-        if not self._rec_excluded and self._rec_indicator is not None:
-            # No capture exclusion available: the prompt was shown before
-            # capture begins and must not be on screen once it does.
-            try:
-                self._rec_indicator.hide_indicator()
-            except Exception:
-                pass
         # The settings panel is a top-most window; leaving it open would put
         # it into a full-screen recording.  Tuck it away and bring it back
         # after the save (or after a failed start).
@@ -1126,6 +1117,7 @@ class VizWindow(QMainWindow):
             self._set_temp_hint(
                 tr("无法开始录屏：", "Could not start recording: ")
                 + _short_text(self._rec_message, 70), 7.0)
+            self._rec_overlay_timer.stop()
             self._restore_tuner_after_recording()
             self._notify_rec_ui()
             if self._close_after_record:
@@ -1139,7 +1131,7 @@ class VizWindow(QMainWindow):
         self._rec_audio_ok = bool(info.get("audio"))
         self._rec_audio_requested = bool(info.get("audio_requested"))
         self._rec_message = ""
-        if indicator is not None and self._rec_excluded:
+        if indicator is not None:
             try:
                 indicator.show_recording(
                     info.get("started_monotonic"), audio_ok=self._rec_audio_ok,
@@ -1147,6 +1139,9 @@ class VizWindow(QMainWindow):
                     screen=self._rec_screen)
             except Exception:
                 pass
+        self._push_rec_overlay()
+        if self._rec_overlay_timer is not None:
+            self._rec_overlay_timer.start()
         self._notify_rec_ui()
         if self._close_after_record:
             self._stop_recording()
@@ -1156,7 +1151,9 @@ class VizWindow(QMainWindow):
             return
         self._rec_state = "stopping"
         rec = self._recorder
-        if self._rec_indicator is not None and self._rec_excluded:
+        if self._rec_overlay_timer is not None:
+            self._rec_overlay_timer.stop()
+        if self._rec_indicator is not None:
             try:
                 self._rec_indicator.set_saving(rec.elapsed())
             except Exception:
@@ -1174,6 +1171,8 @@ class VizWindow(QMainWindow):
     def _on_recorder_stopped(self, result):
         self._rec_state = "idle"
         self._recorder = None
+        if self._rec_overlay_timer is not None:
+            self._rec_overlay_timer.stop()
         if self._rec_indicator is not None:
             try:
                 self._rec_indicator.hide_indicator()
@@ -1220,6 +1219,42 @@ class VizWindow(QMainWindow):
             self._tuner.raise_()
             self._tuner.activateWindow()
             self._notify_rec_ui()
+        except Exception:
+            pass
+
+    def _push_rec_overlay(self):
+        """Render the lyric HUD to a transparent image for the encoder.
+
+        The HUD is a separate top-level window, so WGC window capture of the
+        main window cannot see it.  Rendering it to premultiplied BGRA and
+        compositing it in the encoder keeps Melora's lyrics in the recording
+        while the capture itself stays strictly window-only.
+        """
+        if (self._rec_state != "recording" or self._recorder is None
+                or self.hud is None):
+            return
+        try:
+            if not self.hud.isVisible():
+                self._recorder.clear_overlay()
+                return
+            import numpy as np
+            img = self.hud.grab().toImage().convertToFormat(
+                QImage.Format.Format_ARGB32_Premultiplied)
+            w, h = img.width(), img.height()
+            if w <= 0 or h <= 0:
+                return
+            ptr = img.constBits()
+            ptr.setsize(img.sizeInBytes())
+            stride = img.bytesPerLine() // 4
+            rgba = np.frombuffer(ptr, dtype=np.uint8).reshape(
+                h, stride, 4)[:, :w, :].copy()
+            main_w = max(1, int(self.width()))
+            main_h = max(1, int(self.height()))
+            rect = ((self.hud.x() - self.x()) / float(main_w),
+                    (self.hud.y() - self.y()) / float(main_h),
+                    float(self.hud.width()) / float(main_w),
+                    float(self.hud.height()) / float(main_h))
+            self._recorder.set_overlay(rgba, rect)
         except Exception:
             pass
 
@@ -1649,7 +1684,29 @@ class VizWindow(QMainWindow):
         except Exception:
             pass
 
-    def _on_media(self, title, artist, duration=0.0):
+    def _adopt_resolved_labels(self, resolved):
+        """Fill only missing fields from a provider's resolved metadata.
+
+        The player is the source of truth for what is currently playing.
+        Lyric providers often shorten collaborative credits ("Jasr / Mking"
+        -> "Jasr"); replacing the HUD labels with that made the displayed
+        artist disagree with the player and made a different edition's cover
+        look plausible.  Keep the player's title and artist; only fill an
+        artist the player did not supply.
+        """
+        try:
+            if not resolved:
+                return
+            t = str(resolved[0] or "").strip() if len(resolved) > 0 else ""
+            a = str(resolved[1] or "").strip() if len(resolved) > 1 else ""
+            if not self._title and t:
+                self._set_media_labels(t, a or self._artist)
+            elif not self._artist and a:
+                self._set_media_labels(self._title, a)
+        except Exception:
+            pass
+
+    def _on_media(self, title, artist, duration=0.0, app=""):
         """Called on the GUI thread when the track identity changes."""
         title = (title or "").strip()
         artist = (artist or "").strip()
@@ -1695,6 +1752,11 @@ class VizWindow(QMainWindow):
         self._cover_key = ""
         self._cover_placeholder = False
         self._smtc_art_key = ""
+        try:
+            import netease
+            self._cover_source = netease.cover_source_for_app(app)
+        except Exception:
+            self._cover_source = ""
         self._set_media_labels(title, artist)
         if self.hud is not None:
             self.hud.set_lyric("")
@@ -1706,7 +1768,8 @@ class VizWindow(QMainWindow):
         try:
             import netease
             cached = netease.get_cached_song(
-                title, artist, duration=self._media_duration or None)
+                title, artist, duration=self._media_duration or None,
+                preferred_source=self._cover_source)
         except Exception:
             cached = {"lines": [], "cover": None, "resolved": None,
                       "status": "missing", "duration": 0.0}
@@ -1717,7 +1780,7 @@ class VizWindow(QMainWindow):
         except Exception:
             pass
         if cached.get("resolved"):
-            self._set_media_labels(*cached["resolved"])
+            self._adopt_resolved_labels(cached["resolved"])
         if cached.get("lines"):
             self._install_lyrics(key, cached["lines"], cached.get("resolved"))
         if cached.get("cover"):
@@ -1741,6 +1804,7 @@ class VizWindow(QMainWindow):
         if key in self._fetch_inflight:
             return
         self._fetch_inflight.add(key)
+        cover_source = self._cover_source
 
         def _work_lyrics():
             lines = []
@@ -1765,11 +1829,12 @@ class VizWindow(QMainWindow):
             try:
                 import netease
                 data = netease.get_cover_bytes(
-                    title, artist, duration=duration)
+                    title, artist, duration=duration,
+                    preferred_source=cover_source)
             except Exception:
                 data = None
             try:
-                self._fetch_bridge.sig_cover.emit(key, data)
+                self._fetch_bridge.sig_cover.emit(key, data, cover_source)
             except Exception:
                 pass
 
@@ -1814,9 +1879,7 @@ class VizWindow(QMainWindow):
         # position instead of letting an old/pre-fetch clock phase drift.
         self._clock_anchored = False
         if resolved:
-            t, a = resolved
-            if t:
-                self._set_media_labels(t, a or self._artist)
+            self._adopt_resolved_labels(resolved)
 
     def _on_fetch_lyrics(self, key, lines, status, resolved):
         try:
@@ -1922,8 +1985,10 @@ class VizWindow(QMainWindow):
             return
         self._start_fetch(key, title, artist, self._media_duration)
 
-    def _on_fetch_cover(self, key, data):
+    def _on_fetch_cover(self, key, data, source=""):
         if key != self._lyric_key:
+            return
+        if str(source or "") != self._cover_source:
             return
         if self._smtc_art_key == key:
             # The player's own thumbnail is authoritative; never replace it
@@ -2234,8 +2299,26 @@ class VizWindow(QMainWindow):
             self._media_duration = 0.0
         if title:
             key = _song_key(title, artist)
+            app = st.get("app") or ""
+            try:
+                import netease
+                cover_source = netease.cover_source_for_app(app)
+            except Exception:
+                cover_source = ""
             if key != self._media_key:
-                self._on_media(title, artist, self._media_duration)
+                self._on_media(title, artist, self._media_duration, app=app)
+            elif cover_source != self._cover_source:
+                # Same song, different player: its catalogue/artwork may
+                # differ. Drop the previous player's cover and re-fetch from
+                # the newly active player's catalogue.
+                self._cover_source = cover_source
+                self._cover_key = ""
+                self._smtc_art_key = ""
+                self._apply_fallback_cover(
+                    key, self._title or title, self._artist or artist)
+                self._start_fetch(
+                    key, self._title or title, self._artist or artist,
+                    self._media_duration)
             # the thumbnail may arrive one poll after the title
             ak = st.get("art_key") or ""
             if ak and ak == self._lyric_key and st.get("art"):

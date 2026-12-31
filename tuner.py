@@ -373,7 +373,7 @@ class LayerTuner(QWidget):
         self._record_output_label = QLabel("")
         self._record_output_label.setWordWrap(True)
         media_layout.addWidget(self._record_output_label, 1, 1)
-        media_layout.addWidget(QLabel(tr("屏幕", "Screen")), 2, 0)
+        media_layout.addWidget(QLabel(tr("窗口", "Window")), 2, 0)
         self._record_screen_label = QLabel("")
         self._record_screen_label.setWordWrap(True)
         media_layout.addWidget(self._record_screen_label, 2, 1)
@@ -384,11 +384,14 @@ class LayerTuner(QWidget):
         self._record_audio_check.toggled.connect(self._record_audio_changed)
         media_layout.addWidget(self._record_audio_check, 3, 0, 1, 2)
         media_note = QLabel(tr(
-            "录制 Melora 所在的那块屏幕，包含鼠标指针；30 fps，MP4"
-            "（H.264 + AAC）。分辨率只列出不超过当前屏幕的档位，并保持原比例。",
-            "Records the screen containing Melora, including the mouse "
-            "pointer; 30 fps, MP4 (H.264 + AAC). Resolution choices never "
-            "upscale and keep the screen aspect ratio."))
+            "只录 Melora 自己的窗口（可视化、顶栏和歌词 HUD），不录桌面、"
+            "其它软件、鼠标指针或 REC 提示；30 fps，MP4（H.264 + AAC 系统"
+            "声音）。分辨率只列出不超过当前窗口的档位，并保持原比例。",
+            "Records only Melora's own window (visualizer, top bar and lyric "
+            "HUD); never the desktop, other applications, the mouse pointer "
+            "or the REC pill. 30 fps, MP4 (H.264 + AAC system audio). "
+            "Resolution choices never upscale and keep the window aspect "
+            "ratio."))
         media_note.setEnabled(False)
         media_note.setWordWrap(True)
         media_layout.addWidget(media_note, 4, 0, 1, 2)
@@ -400,7 +403,7 @@ class LayerTuner(QWidget):
         hot_note = QLabel(tr(
             "Ctrl+Alt+R：开始录屏；录制中再按一次停止并保存。\n"
             "录制时屏幕顶部会显示 REC 胶囊和计时；这个提示浮层已经从"
-            "录屏画面中排除，不会出现在视频里。",
+            "窗口捕获中排除，不会出现在视频里。",
             "Ctrl+Alt+R starts recording; press it again while recording "
             "to stop and save.\nA REC pill with a timer appears at the top "
             "of the screen; it is excluded from the recording."))
@@ -418,14 +421,14 @@ class LayerTuner(QWidget):
         hot_note2 = QLabel(tr(
             "开始后先显示“准备中…”，收到第一帧后变成 REC 和计时；停止时"
             "先显示“保存中…”，保存完成后 HUD 会短暂提示文件名。"
-            "从设置里开始录制时面板会自动收起，避免被录进画面；停止并"
-            "保存后会回来。录制中设置不可更改，改动会在下一次录制生效。",
+            "从设置里开始录制时面板会自动收起，停止并保存后会回来。"
+            "录制中设置不可更改，改动会在下一次录制生效。",
             "The prompt first shows Preparing..., then REC and the timer "
             "once the first frame arrives. Stopping shows Saving... and the "
             "HUD briefly reports the file name. Starting from Settings "
-            "tucks the panel away so it is not recorded, then brings it "
-            "back after saving. Settings are locked while recording; "
-            "changes apply to the next recording."))
+            "tucks the panel away and brings it back after saving. Settings "
+            "are locked while recording; changes apply to the next "
+            "recording."))
         hot_note2.setEnabled(False)
         hot_note2.setWordWrap(True)
         hot_layout.addWidget(hot_note2)
@@ -985,8 +988,10 @@ class LayerTuner(QWidget):
         self._rec_state = state
         state_name = str(state.get("state") or "idle")
         try:
-            screen_w = int(state.get("screen_w") or 0)
-            screen_h = int(state.get("screen_h") or 0)
+            screen_w = int(state.get("source_w")
+                           or state.get("window_w") or 0)
+            screen_h = int(state.get("source_h")
+                           or state.get("window_h") or 0)
             target_w = int(state.get("target_w") or 0)
             target_h = int(state.get("target_h") or 0)
         except (TypeError, ValueError):
@@ -1033,10 +1038,9 @@ class LayerTuner(QWidget):
                        f"{audio_text}",
                        f"{target_w}×{target_h} · {recorder.FPS} fps · "
                        f"{audio_text}"))
-            screen_name = str(state.get("screen_name") or "")
-            screen_name = screen_name.replace("\\\\.\\", "")
+            screen_name = str(state.get("source_label") or "")
             if not screen_name:
-                screen_name = tr("当前屏幕", "Current screen")
+                screen_name = tr("Melora 窗口", "Melora window")
             self._record_screen_label.setText(
                 f"{screen_name} · {screen_w}×{screen_h}")
 

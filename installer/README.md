@@ -22,17 +22,15 @@ binaries. `Melora.spec` also excludes OpenCV (`cv2`), which
 `recorder.py` installs a tiny stub when the frozen app imports
 `windows-capture`.
 
-The v1.2.1 PyInstaller onedir bundle is about 248.5 MB / 932 files (the
-v1.2.0 bundle was 184.8 MB). `installer/release.ps1 -Version 1.2.1` rebuilds
+The v1.2.2 PyInstaller onedir bundle is 252.8 MB / 951 files (the v1.2.1
+bundle was 248.5 MB / 932 files and v1.2.0 was 184.8 MB). `installer/release.ps1 -Version 1.2.2` rebuilds
 the Inno Setup installer from it, uploads the installer, both zips and the
 existing demo videos, and appends the asset sizes/SHA-256 hashes to the
 release notes. See `THIRD_PARTY_NOTICES.md` for the FFmpeg and
 windows-capture licences.
 
-The v1.2.1 installer produced by this step is 70,895,142 bytes (SHA-256
-`C7BDEF63DEA468DF6F0F4024C99765D42716CE015F1D67C264CD4B73C597AB0C`). It
-silently upgraded the local 1.2.0 install with exit code 0 and preserved the
-user data; the installed 1.2.1 recording audit passed 20/20. Note that
+The v1.2.2 installer produced by this step, its SHA-256 and the install
+verification are recorded in the v1.2.2 section below. Note that
 `release.ps1` is saved as UTF-8 with BOM and uses an ASCII-only `-f` format
 string for the hash blocks: Windows PowerShell 5.1 reads a BOM-less UTF-8
 script as ANSI, and Chinese characters in that format string once swallowed
@@ -54,15 +52,15 @@ From the repository root, with a clean `main` that contains `origin/main`
 (local release commits may be ahead) and `gh` logged in:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\installer\release.ps1 -Version 1.2.1
+powershell -ExecutionPolicy Bypass -File .\installer\release.ps1 -Version 1.2.2
 ```
 
 The script checks the version/tag/working tree, reads release notes from the
-`## v1.2.1` section of `CHANGELOG.md` (or `-NotesFile`), updates
+`## v1.2.2` section of `CHANGELOG.md` (or `-NotesFile`), updates
 `melora_version.py` and `installer/Melora.iss` together, runs the offline
 tests, layer self-check and native check, builds `Melora-Setup.exe`, creates
-`Melora-v1.2.1-Windows-Standalone.zip` and the git-archive source zip,
-computes SHA-256, commits and tags `v1.2.1`, pushes `main` and the tag, and
+`Melora-v1.2.2-Windows-Standalone.zip` and the git-archive source zip,
+computes SHA-256, commits and tags `v1.2.2`, pushes `main` and the tag, and
 creates the GitHub release with the installer, both zips and any existing demo
 videos.  A `## 下载与校验` section with each asset's size and SHA-256 is
 appended to the release notes automatically.  `-BuildOnly` stops after the installer and standalone zip (nothing is

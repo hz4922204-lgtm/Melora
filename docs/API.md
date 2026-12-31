@@ -10,7 +10,7 @@
 - 打开 `SET`，在“歌词源”页点击“重新获取当前歌词/封面”。
 - 托盘菜单选择“重新获取歌词/封面 (R)”。
 
-它会清除当前歌曲的歌词、封面和失败记忆缓存，然后并行请求歌词与封面。封面最多等待 15 秒；如果都没找到，会保留程序生成的占位封面。没有歌曲时按键会给出提示。
+它会清除当前歌曲的歌词、封面和失败记忆缓存，然后在后台分别请求歌词与封面。封面只查询当前播放器对应的曲库；都没找到时会保留程序生成的占位封面。没有歌曲时按键会给出提示。
 
 `+` / `-` 调当前歌曲的歌词偏移，`L` 把当前句的起点对齐到此刻，`0` 清零当前歌曲的偏移。设置 → 调音 → 歌词同步里的“全局输出延迟补偿”保存在 `viz_config.json` 的 `output_latency_ms`（−1000 到 +1000 ms，默认 0），正值让歌词延后、负值让歌词提前；它只移动歌词时钟，不改变音频，并与每首歌的偏移叠加。`L` 锚定时会把全局延迟一起算进去，反复按不会继续漂移。
 
@@ -28,20 +28,21 @@ JSON 包含 `time`、`version`、`platform`、`base_dir`，以及 `smtc`（播�
 
 设置 → 诊断 使用 `diagnostics.collect_diagnostics` 生成与 `--probe` 相同的结构，并可用 `diagnostics.save_json` 导出；`sanitize()` 会把 `art` 等字节替换为长度标记、截断过长字符串并丢弃名字含 token / password / secret 的键。令牌字段只有布尔值；歌词正文和封面不会被写入诊断文件。
 
-### 内置录屏（v1.2.1）
+### 内置录屏（v1.2.2）
 
 主窗口用 `Ctrl+Alt+R`（`VK_R`，Ctrl+Alt 组合，边沿触发，75 ms 轮询）调用 `recorder.ScreenRecorder` 开始/停止；设置 → 录屏 的开始/停止按钮走同一个 `_toggle_recording()`。窗口内按 `R` 仍只重取歌词/封面，带 Ctrl+Alt 时不会触发。
 
-- **录制范围**：`recorder.monitor_for_window()` 用 `EnumDisplayMonitors` + `MonitorFromWindow` 找到 Melora 所在的显示器；按同一枚举顺序得到 `windows-capture` 从 1 开始的 `monitor_index`，并记录该显示器的物理宽高。录制的是整块屏幕，不是单个窗口。
+- **录制范围**：只录 Melora 的主窗口（`ScreenRecorder(hwnd=...)`）。`_start_capture()` 用 `windows-capture` 的 `WindowsCapture(cursor_capture=False, window_hwnd=self.hwnd)` 做 Windows Graphics Capture 窗口捕获；`monitor_for_window()` 仍保留给旧调用/诊断，但采集不使用显示器索引。桌面、其它软件、鼠标指针不会入画；窗口被别的窗口遮挡、鼠标停在窗口上也仍然只录 Melora。录制尺寸取主窗口的物理像素宽高（`self.width() * devicePixelRatioF()`），窗口化默认 1280×720，全屏按 1920×1080 屏幕。
+- **歌词 HUD 合成**：歌词 HUD 是独立的置顶透明窗口，WGC 窗口捕获抓不到它（尝试把 HUD 当作捕获项会报 `Failed to convert item to GraphicsCaptureItem`）。录制中主窗口的 `_push_rec_overlay()` 每 33 ms 调 `hud.grab().toImage().convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)`，按 HUD 与主窗口的逻辑几何算出归一化矩形，把预乘 BGRA 数组和矩形交给 `ScreenRecorder.set_overlay()`；`_encode_loop()` 在 `av.VideoFrame.from_ndarray` 之前用 `_composite_overlay()` 把 HUD 按输出分辨率缩放并 alpha 合成到捕获帧的副本上（不修改共享捕获帧，尾帧补齐复用已合成帧）。HUD 不可见时 `clear_overlay()`。所以录出的视频包含可视化、顶栏、歌词、当前歌曲和进度条，但没有任何桌面/其它软件内容。不要把 HUD 改成整屏捕获或试图把 HUD 窗口直接纳入窗口捕获。
 - **画面**：`windows-capture` 走 Windows Graphics Capture；回调只保留最新帧（最多约 40 Hz 复制一次），独立编码线程按 30 fps 取最新帧、缩放到目标分辨率（PyAV `reformat`，保持比例、宽高取偶），libx264 `ultrafast`、CRF 21、`zerolatency`、YUV420P。若编码跟不上，会丢弃错过的时隙并在停止时用最后一帧补齐到实际时长，避免视频比音频短。
 - **系统声音**：SoundCard 的 WASAPI 回环（与可视化音频捕获相同的输出设备选择；`audio_device` 为空时用默认扬声器）由独立线程录制；音频在视频时钟前先起跑，启动阶段的预卷按估算的块时间戳裁掉。每个块编码为 AAC（48 kHz 立体声，160 kbps）写入边车 MP4。
 - **保存**：停止时只把 H.264 与 AAC 两条流按 PTS 交错复制进最终 MP4（`mux_recordings`，不重新编码），临时文件名以点开头（`.<名字>.video.tmp.mp4` / `.audio.tmp.mp4` / `.mux.tmp.mp4`），成功后原子替换，失败或异常会清理。默认保存到 `%USERPROFILE%\Videos`，文件名 `Melora_YYYY-MM-DD_HH-MM-SS.mp4`，同秒重名加 `_2`；目录不存在则在首次录制前创建；可用空间低于 150 MB 时拒绝开始。
-- **配置**：`viz_config.json` 新增 `record_dir`、`record_resolution`（`source` 或目标高度字符串如 `720`）、`record_audio`。分辨率只接受 2160/1440/1080/720/480，且高于当前屏幕时按 `source` 处理；下拉框只列出低于当前屏幕高度的档位。设置更改立即保存；录制中设置页锁定。
-- **提示浮层**：`RecordingIndicator` 为置顶、鼠标穿透、不抢焦点的 `Tool` 窗口；不使用 `WA_TranslucentBackground`，而是不透明绘制 + **Win32 原生圆角窗口区域**（`CreateRoundRectRgn` + `SetWindowRgn`，按设备像素比换算），显示后调用 `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE=0x11)`。不要改回 Qt `QBitmap`/`QRegion` 蒙版：它在当前 PyQt6 下没有真正裁切这个工具窗口，窗口保持矩形并会露出默认浅色窗口底，在提示条外形成一圈方形白框（已修复并加截图/`GetWindowRgn` 防回归）。若 WDA 返回失败，主程序在开始前显示提示约 0.9s，随后隐藏浮层再开始采集，录制期间不显示。浮层定位在录制屏幕可用区域顶部居中，距可用区域顶部 18 px；内容按 `i18n` 显示中文/英文。
+- **配置**：`viz_config.json` 的 `record_dir`、`record_resolution`（`source` 或目标高度字符串如 `720`）、`record_audio` 不变。分辨率只接受 2160/1440/1080/720/480，且高于当前窗口时按 `source` 处理；下拉框只列出低于当前窗口高度的档位，首项为“跟随窗口（宽×高）”。设置更改立即保存；录制中设置页锁定。
+- **提示浮层**：`RecordingIndicator` 为置顶、鼠标穿透、不抢焦点的 `Tool` 窗口；不使用 `WA_TranslucentBackground`，而是不透明绘制 + **Win32 原生圆角窗口区域**（`CreateRoundRectRgn` + `SetWindowRgn`，按设备像素比换算），显示后调用 `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE=0x11)`。不要改回 Qt `QBitmap`/`QRegion` 蒙版：它在当前 PyQt6 下没有真正裁切这个工具窗口，窗口保持矩形并会露出默认浅色窗口底，在提示条外形成一圈方形白框（已修复并加截图/`GetWindowRgn` 防回归）。窗口捕获本来就不含这个独立窗口；`WDA=0x11` 仍保留为整屏捕获场景的第二道保险，录屏提示始终显示，不再有“WDA 失败就隐藏提示”的降级路径。浮层定位在屏幕可用区域顶部居中，距可用区域顶部 18 px；内容按 `i18n` 显示中文/英文。
 - **状态机**：`idle → starting → recording → stopping → idle`；`starting`/`stopping` 期间重复按快捷键会被忽略。`_rec_watchdog` 每 300 ms 检查采集/编码是否意外结束，是则自动进入保存。录制中关闭窗口会忽略第一次关闭并先保存，保存完成后再关闭；关闭期间启动失败也会正常收尾。
-- **设置面板**：录制开始时自动隐藏（它是置顶窗口，不隐藏会被录进整屏视频），保存完成或启动失败后恢复；录制中再次手动打开设置页会入画，这是用户操作。
+- **设置面板**：录制开始时自动隐藏，保存完成或启动失败后恢复（沿用原有 UX；窗口捕获本来就不会包含这个独立窗口，无需靠隐藏来防入画）。
 - **依赖 / 冻结版打包**：`windows-capture>=2.0,<3`、`av>=19,<20`。`installer/hooks/hook-av.py` 只收集 PyAV 编译后的 `.pyd`、`__init__.py`/`about.py` 与 `av.libs` 数据，绕开 contrib 钩子分析 PyAV 的 Cython `.py` 源码时拉进来的 Cython、IPython、Matplotlib、Pandas、SQLAlchemy 等约 220 MB 无关包；`av.libs` 只作为数据保留一份（不再既 binary 又 data 导致约 90 MB 重复 DLL）。`cv2` 被排除，`recorder._load_windows_capture()` 在它缺失时安装一个只有 `imwrite` 的 stub（windows-capture 仅在 `save_as_image` 辅助函数里用到它）。冻结版 248.5 MB / 932 文件（v1.2.0 原冻结版 184.8 MB）。PyAV/FFmpeg 与 windows-capture 的许可证见 `THIRD_PARTY_NOTICES.md`。
-- **测试**：`tests/test_recorder.py` 覆盖纯函数（路径、分辨率、命名、时长格式）、H.264+AAC 合并、配置持久化和诊断摘要；真实采集/快捷键/浮层排除/白框/异常路径由 `_audit/live_recording_check.py` 实机验证（64 项）；PyInstaller 冻结版由 `_audit/frozen_recording_check.py` 验证（19 项）。
+- **测试**：`tests/test_recorder.py` 覆盖纯函数（路径、分辨率、命名、时长格式）、“跟随窗口”、HUD alpha 合成（不修改捕获帧）与缩放、H.264+AAC 合并、配置持久化和诊断摘要；`tests/test_cover_alignment.py` 覆盖曲库映射、单曲库查询、按曲库缓存隔离、无源不猜、清理、过期结果拒绝和标签保留。真实窗口的封面来源、窗口录屏、遮挡/光标排除、HUD 合成、全屏 720p、480p 关窗保存由 `_audit/live_v122_check.py` 实机验证（38 项）；PyInstaller 冻结版和安装版由 `_audit/window_recording_check.py frozen|installed` 验证（见第 5 节）。
 
 ## 2. 播放器读取链路
 
@@ -137,6 +138,15 @@ window.external.callkwmusic('GetVer')
 
 ## 3. 歌词与封面接口
 
+### 封面来源与按曲库缓存（v1.2.2）
+
+- 播放器自己通过 SMTC 提供的缩略图仍然优先；只有没有缩略图时才走网页曲库。
+- `netease.cover_source_for_app(app)` 把当前播放器映射到自己的曲库：`cloudmusic` / `netease` → `netease`；`qqmusic` / `qq` → `qq`；`kugou` → `kugou`；`kwmusic` / `kuwo` → `kuwo`；其它（Spotify、Apple Music、Amazon Music 等）→ 空。主窗口在每次媒体快照里用 `st["app"]` 更新 `_cover_source`，调用 `get_cover_bytes(..., preferred_source=...)`，并按同一个 source 过滤异步返回。
+- `get_cover_bytes(title, artist="", duration=None, preferred_source=None)` **只查询** `preferred_source` 对应的曲库（`_find_song` / `_qq_cover` / `_kugou_cover` / `_kuwo_cover` 等），不再并发请求多个曲库，也不会在曲库失败后改查别的曲库；`preferred_source` 为空或不在受支持集合时直接返回 `None`，由 SMTC 缩略图或生成的占位封面兜底。
+- 缓存条目仍是 `lrc_cache/<sha1(key)>.json`，但封面改为 `covers: {source: 文件名}`；封面文件名为 `sha1(key + "|cover|" + source) + ".img"`。同一首歌在网易云、QQ、酷狗、酷我的封面完全隔离：`Splendid Radiance`（Jasr / Mking）实测网易云 41,167 字节（白发动漫，SHA-256 前缀 `e7446e5daa2b`），QQ 音乐 6,436 字节（深色人像，`d58e96fbcb17`），酷狗 8,352 字节（深色人像，`7842bde2ab18`）。旧条目里的单个 `cover` 字段会被忽略；`forget_song()` 同时删除旧字段和 `covers` 里的所有文件。
+- 同一首歌切换播放器（例如 QQ → 网易云）时，主窗口检测到 `cover_source` 变化会清掉 `_cover_key` / SMTC 缩略图状态并重新取当前曲库的封面；旧 source 的封面异步结果直接丢弃，避免串台。
+- 标题和歌手以播放器（SMTC/窗口标题）为准。歌词源解析出的 `resolved` 只通过 `_adopt_resolved_labels()` 填补播放器没给的字段；例如播放器的 “Jasr / Mking” 不会再被歌词源的 “Jasr” 覆盖。
+
 ### 网易云音乐
 
 ```text
@@ -220,7 +230,7 @@ AMLL 返回 TTML（含逐字/逐词时间）；Melora 用本地解析器转成�
        App-Platform: WebPlayer
 ```
 
-`get_access_token` 在部分地区/时间返回 403。这时可在“设置 → 令牌”导入有效的 Spotify 访问令牌，或者设置环境变量 `SPOTIFY_ACCESS_TOKEN`。没有令牌或接口失败时，Melora 回退 LRCLIB。Spotify 的专辑封面随搜索结果中的 `album.images` 提供；当前歌词解析流程不单独下载该封面，仍由通用封面查找或 SMTC 缩略图提供。
+`get_access_token` 在部分地区/时间返回 403。这时可在“设置 → 令牌”导入有效的 Spotify 访问令牌，或者设置环境变量 `SPOTIFY_ACCESS_TOKEN`。没有令牌或接口失败时，Melora 回退 LRCLIB。Spotify 的专辑封面随搜索结果中的 `album.images` 提供；当前歌词解析流程不单独下载该封面，Spotify 没有对应的网页曲库映射，封面使用其 SMTC 缩略图，没有缩略图时显示生成的占位封面。
 
 ### Apple Music
 
@@ -247,7 +257,7 @@ Apple 的公开 MusicKit/Apple Music API 可以查询目录元数据并返回 `h
 
 ### Amazon Music
 
-Amazon Music 没有面向开发者的公开歌词 API。Melora 只从播放器 SMTC 读取曲名、歌手、时间轴和缩略图；歌词使用 LRCLIB 回退。封面优先使用 SMTC 缩略图，否则使用通用封面源。我已经安装了 Amazon Music 9.4.0.2386，但实际播放需要登录 Amazon 账号，所以我目前没有它的播放数据。
+Amazon Music 没有面向开发者的公开歌词 API。Melora 只从播放器 SMTC 读取曲名、歌手、时间轴和缩略图；歌词使用 LRCLIB 回退。封面使用 SMTC 缩略图，没有缩略图时显示生成的占位封面（没有对应曲库映射，不去猜网页封面）。我已经安装了 Amazon Music 9.4.0.2386，但实际播放需要登录 Amazon 账号，所以我目前没有它的播放数据。
 
 ## 4. 令牌保存位置
 
@@ -285,6 +295,8 @@ lrc_cache\            歌词条目 JSON 与 covers\ 封面文件
 | 媒体快捷键 | v1.2.0 | 窗口内 `Space` / 小键盘 `4` / `6` 和全局 `Ctrl+Alt+Space` / `Ctrl+Alt+小键盘 4` / `6` 在真实 Melora 窗口验证；网易云 3.1.45 没有 SMTC 会话，经系统媒体键完成暂停、继续、下一首和上一首；QQ 音乐 22.22 有 SMTC 会话时直接调用会话的 toggle，从暂停恢复播放成功 |
 | 更新检查与诊断 | v1.2.0 | 自动和手动检查都从 GitHub 取到当时的 `v1.1.1` 并判定已是最新（发布前）；设置 → 诊断 面板与 JSON 导出实测通过（`_audit/live_v112_check.py` / `live_v112_diagnostics.json`） |
 | 内置录屏 | v1.2.1 | 真实窗口 + 真实 `Ctrl+Alt+R`（64 项）：1080p/30 fps 带 AAC 系统声音（7.30s，219 帧，440 Hz 测试音，`ffmpeg` 解码通过）；720p 无声 3.17s；480p 录制中关窗自动保存；异常输出目录提示且不生成文件；提示浮层 `WDA_EXCLUDEFROMCAPTURE=0x11`，1080p 录屏帧中未出现（模板差异约 40–52），屏幕上为原生圆角区域、四角与背景一致（无白框）。冻结版（19 项）：1080p/30 fps 4.64s、AAC 立体声 440 Hz、`WDA=0x11`、提示未入画（49.24–49.30）、正常退出 0，包 248.5 MB。安装版（20 项）：1080p/30 fps 8.97s、AAC 立体声 440 Hz、`WDA=0x11`、提示未入画（49.29–49.31）、`--probe` 输出 1.2.1、正常退出 0。见 `_audit/live_recording_check.json` / `frozen_recording_check.json` / `installed_recording_check.json` |
+| 封面对齐 | v1.2.2 | 《Splendid Radiance》（Jasr / Mking）三套真实响应：网易云 41,167 字节 / `e7446e5daa2b`（白发动漫），QQ 音乐 6,436 / `d58e96fbcb17`、酷狗 8,352 / `7842bde2ab18`（深色人像），`preferred_source=None` 返回空；只查当前曲库，按曲库缓存隔离，清内存后仍分别取回；播放器标签 “Jasr / Mking” 不被歌词源 “Jasr” 覆盖；真实网易云会话 `cover_source=netease`、HUD 歌手与播放器一致。90 项离线测试含 9 项封面对齐。见 `_audit/live_v122_check.json` |
+| 窗口录屏 | v1.2.2 | 真实窗口 + 真实 `Ctrl+Alt+R`（38 项）：窗口化 1280×720/30 fps、170 帧、5.70s，AAC 48 kHz 立体声、RMS 0.316、440 Hz 测试音，`ffmpeg` 解码通过；500×420 品红遮挡窗口（桌面截图 >200,000 像素）和鼠标盖在 Melora 上，采样帧品红 0/0/1/0、HUD 亮像素 4,826/4,786/4,743/4,476；全屏 720p 无声 1280×720、96 帧、3.20s，仍含 HUD、无遮挡像素；480p 关窗保存 852×480、67 帧、2.23s，仍含 HUD；无临时文件。冻结版（25 项）：1280×720/30 fps、268 帧、8.93s、AAC 立体声 440 Hz（频带信噪比 402）、采样帧品红 0/0/0/0、HUD 亮像素 1,032/866/873/1,023、`WDA=0x11`、正常退出 0、`--probe` 输出 1.2.2。见 `_audit/live_v122_check.json` / `frozen_window_recording_check.json` |
 
 ## 6. 实现参考
 

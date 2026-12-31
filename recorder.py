@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 """Built-in screen recording for Melora.
 
-Video uses Windows Graphics Capture (through ``windows-capture``) so the
-"REC" pill can be excluded from capture with
-``SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)``.  Frames are encoded to
-H.264 with PyAV; system playback is captured through the existing SoundCard
-WASAPI loopback and encoded to AAC in a sidecar MP4.  Stopping merely remuxes
-the two streams, so the final file appears quickly.
+Video uses Windows Graphics Capture on **Melora's own main window**
+(``window_hwnd``, cursor disabled), so the desktop, other applications, the
+mouse pointer and the separate "REC" pill can never enter the recording.
+The lyric HUD is a separate transparent window; the GUI sends a premultiplied
+BGRA snapshot plus its normalized position and the encoder composites it
+over the captured window frames.  Frames are encoded to H.264 with PyAV;
+system playback is captured through the existing SoundCard WASAPI loopback
+and encoded to AAC in a sidecar MP4.  Stopping merely remuxes the two
+streams, so the final file appears quickly.
 
 The module deliberately imports the native encoders lazily: ``--probe`` and
 the offline test-suite only need the pure helpers.
@@ -100,11 +103,11 @@ def effective_resolution(value, source_h):
 
 
 def resolution_choices(source_w, source_h):
-    """[(value, label)] for the current screen (never upscaling targets)."""
+    """[(value, label)] for the current window (never upscaling targets)."""
     sw = max(2, int(source_w or 2))
     sh = max(2, int(source_h or 2))
-    out = [("source", tr(f"跟随屏幕（{sw}×{sh}）",
-                         f"Follow screen ({sw}×{sh})"))]
+    out = [("source", tr(f"跟随窗口（{sw}×{sh}）",
+                         f"Follow window ({sw}×{sh})"))]
     for height in RESOLUTION_HEIGHTS:
         if height >= sh:
             continue
@@ -311,8 +314,8 @@ def _error_text(exc):
     text = str(exc).strip() or type(exc).__name__
     low = text.lower()
     if "graphics capture" in low or "capture session" in low:
-        return tr("无法启动 Windows 屏幕捕获：", "Could not start Windows "
-                  "screen capture: ") + text
+        return tr("无法启动 Melora 窗口捕获：", "Could not capture the "
+                  "Melora window: ") + text
     if "permission" in low or "access is denied" in low:
         return tr("没有权限录制屏幕或写入输出目录：",
                   "Permission denied while capturing or writing: ") + text
@@ -326,7 +329,7 @@ def _error_text(exc):
 # screen recorder
 # ---------------------------------------------------------------------------
 class ScreenRecorder:
-    """Record the monitor holding a window, plus system playback, to MP4."""
+    """Record Melora's window (plus HUD overlay and system audio) to MP4."""
 
     def __init__(self, output_dir="", resolution="source",
                  include_audio=True, hwnd=None, monitor=None,
@@ -384,6 +387,10 @@ class ScreenRecorder:
         self._frame_lock = threading.Lock()
         self._latest_frame = None
         self._last_copy = 0.0
+        # Transparent HUD snapshot (BGRA premultiplied) and its normalized
+        # rectangle inside the captured window.  Updated by the GUI thread.
+        self._overlay = None
+        self._overlay_lock = threading.Lock()
         self._audio_packets = 0
         self._audio_samples = 0
         self._audio_start_est = 0.0
@@ -429,6 +436,10 @@ class ScreenRecorder:
                 raise RecorderError(tr("内置录屏仅支持 Windows。",
                                        "The built-in recorder requires "
                                        "Windows."))
+            if not self.hwnd:
+                raise RecorderError(tr(
+                    "找不到要录制的 Melora 窗口。",
+                    "The Melora window to record was not found."))
             if (os.path.exists(self.output_dir)
                     and not os.path.isdir(self.output_dir)):
                 raise RecorderError(tr(
@@ -476,14 +487,16 @@ class ScreenRecorder:
                 self._start_audio()
             if not self._first_frame.wait(4.0):
                 detail = (self.video_error or self.audio_error
-                          or tr("没有收到画面帧", "no frames arrived"))
+                          or tr("没有收到窗口画面帧", "no window frames "
+                              "arrived"))
                 raise RecorderError(tr(
-                    "无法启动 Windows 屏幕捕获：", "Could not start Windows "
-                    "screen capture: ") + str(detail))
+                    "无法启动 Melora 窗口捕获：", "Could not capture the "
+                    "Melora window: ") + str(detail))
             with self._frame_lock:
                 first = self._latest_frame
             if first is None:
-                raise RecorderError(tr("没有收到画面帧", "no frames arrived"))
+                raise RecorderError(tr("没有收到窗口画面帧",
+                                       "no window frames arrived"))
             self.source_size = (int(first.shape[1]), int(first.shape[0]))
             self.target_size = target_size(
                 self.source_size[0], self.source_size[1], self.resolution)
@@ -539,7 +552,6 @@ class ScreenRecorder:
     # -- Windows Graphics Capture -----------------------------------------
     def _start_capture(self):
         WindowsCapture = _load_windows_capture()
-        index = int((self.monitor or {}).get("index") or 1)
         attempts = []
         last_exc = None
         # draw_border=False hides the yellow capture outline where the OS
@@ -553,8 +565,8 @@ class ScreenRecorder:
         for draw_border in order:
             try:
                 capture = WindowsCapture(
-                    cursor_capture=True, draw_border=draw_border,
-                    monitor_index=index)
+                    cursor_capture=False, draw_border=draw_border,
+                    window_hwnd=self.hwnd)
 
                 @capture.event
                 def on_frame_arrived(frame, control):
@@ -574,8 +586,8 @@ class ScreenRecorder:
                 continue
         detail = attempts[-1] if attempts else str(last_exc)
         raise RecorderError(
-            tr("无法启动 Windows 屏幕捕获：", "Could not start Windows "
-               "screen capture: ") + str(detail))
+            tr("无法启动 Melora 窗口捕获：", "Could not capture the Melora "
+               "window: ") + str(detail))
 
     def _on_capture_frame(self, frame):
         try:
@@ -621,6 +633,80 @@ class ScreenRecorder:
         self._video_container = container
         self._video_stream = stream
 
+    # -- HUD overlay -------------------------------------------------------
+    def set_overlay(self, image_bgra, rect):
+        """Set the latest lyric-HUD snapshot.
+
+        ``image_bgra`` is an HxWx4 uint8 array in premultiplied BGRA (matching
+        ``QImage.Format_ARGB32_Premultiplied``); ``rect`` is
+        ``(x, y, width, height)`` normalized to the Melora window.  Pass
+        ``None`` to remove the overlay.
+        """
+        if image_bgra is None:
+            self.clear_overlay()
+            return
+        try:
+            with self._overlay_lock:
+                self._overlay = (image_bgra, tuple(float(v) for v in rect))
+        except Exception:
+            pass
+
+    def clear_overlay(self):
+        with self._overlay_lock:
+            self._overlay = None
+
+    def _composite_overlay(self, frame):
+        """Alpha-blend the live HUD over a captured BGR frame.
+
+        The HUD is Melora's own widget, rendered to a transparent image and
+        composited here; the window capture itself only contains the main
+        window.  This keeps lyrics in the video without ever capturing the
+        desktop, other applications, the mouse pointer or the REC pill.
+        """
+        try:
+            with self._overlay_lock:
+                overlay = self._overlay
+            if overlay is None:
+                return frame
+            import numpy as np
+            from PIL import Image
+            src, rect = overlay
+            height, width = frame.shape[:2]
+            xr, yr, wr, hr = rect
+            x0 = int(round(xr * width))
+            y0 = int(round(yr * height))
+            w = int(round(wr * width))
+            h = int(round(hr * height))
+            if w <= 0 or h <= 0:
+                return frame
+            # Work on a copy: the capture slot keeps the original frame and
+            # may be reused for the tail padding at stop.
+            out_frame = frame.copy()
+            if src.shape[1] != w or src.shape[0] != h:
+                # Resize all four premultiplied channels (the array is BGRA
+                # but interpolation is channel-agnostic; PIL's RGBA label is
+                # only used as a 4-channel container here).
+                src = np.asarray(
+                    Image.fromarray(src, "RGBA").resize(
+                        (w, h), Image.Resampling.BILINEAR), dtype=np.uint8)
+            sx0 = max(0, -x0)
+            sy0 = max(0, -y0)
+            dx0 = max(0, x0)
+            dy0 = max(0, y0)
+            ww = min(w - sx0, width - dx0)
+            hh = min(h - sy0, height - dy0)
+            if ww <= 0 or hh <= 0:
+                return out_frame
+            part = src[sy0:sy0 + hh, sx0:sx0 + ww].astype(np.float32)
+            alpha = part[..., 3:4] / 255.0
+            under = out_frame[dy0:dy0 + hh, dx0:dx0 + ww].astype(np.float32)
+            blended = part[..., :3] + under * (1.0 - alpha)
+            out_frame[dy0:dy0 + hh, dx0:dx0 + ww] = np.clip(
+                blended, 0, 255).astype(np.uint8)
+            return out_frame
+        except Exception:
+            return frame
+
     def _encode_loop(self):
         av = self._av
         container = self._video_container
@@ -641,6 +727,7 @@ class ScreenRecorder:
                 if array is None:
                     self._stop_event.wait(0.01)
                     continue
+                array = self._composite_overlay(array)
                 frame = av.VideoFrame.from_ndarray(array, format="bgr24")
                 if frame.width != width or frame.height != height:
                     frame = frame.reformat(width=width, height=height,

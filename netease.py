@@ -5,7 +5,9 @@ Matching pipeline (cheap and reliable first):
   1. clean the player's metadata ("Song - Artist", site suffixes, MV tags...)
   2. NetEase cloudsearch (limit=100, strict title/artist/duration scoring)
   3. lyrics fallback: LRCLIB -> QQ Music
-  4. cover fallback: NetEase CDN -> QQ Music -> iTunes -> Deezer
+  4. cover: the active player's own catalogue (NetEase / QQ Music / Kugou /
+     Kuwo), or the player's SMTC thumbnail in the GUI.  Never race
+     catalogues: the same recording can have different artwork on each.
   5. everything is cached on disk under lrc_cache/ and every fetch is
      optional/timeout-bounded so a slow network never blocks the visualizer
 """
@@ -15,7 +17,6 @@ import hashlib
 import html
 import json
 import os
-import queue
 import re
 import socket
 import sys
@@ -214,6 +215,22 @@ def list_providers():
 
 def _source_enabled(source):
     return (not source) or (source in _enabled_providers)
+
+
+def cover_source_for_app(app):
+    """Map the active player's app id/process name to its cover catalogue."""
+    low = str(app or "").strip().lower()
+    if not low:
+        return ""
+    if "cloudmusic" in low or "netease" in low:
+        return "netease"
+    if "qqmusic" in low or low in ("qq", "qq.exe"):
+        return "qq"
+    if "kugou" in low:
+        return "kugou"
+    if "kwmusic" in low or "kuwo" in low:
+        return "kuwo"
+    return ""
 
 
 def token_configured():
@@ -523,8 +540,11 @@ def _load_cover_file(name):
         return None
 
 
-def _save_cover_file(key, data):
-    name = hashlib.sha1(key.encode("utf-8")).hexdigest() + ".img"
+def _save_cover_file(key, data, source=""):
+    # One file per catalogue: NetEase / QQ / KuGou / KuWo can ship different
+    # artwork for the same recording.
+    tag = key + "|cover|" + str(source or "")
+    name = hashlib.sha1(tag.encode("utf-8")).hexdigest() + ".img"
     path = _cover_path(name)
     try:
         tmp = path + ".tmp"
@@ -2081,103 +2101,99 @@ def _find_song(title, artist, duration=None):
     return val
 
 
-def get_cover_bytes(title, artist="", duration=None):
-    """Album cover bytes with persistent cache and multi-source fallback."""
+def get_cover_bytes(title, artist="", duration=None, preferred_source=None):
+    """Album cover from the active player's own catalogue.
+
+    The same recording can carry different artwork on NetEase, QQ Music,
+    Kugou and Kuwo (for example ``Splendid Radiance``: NetEase has a
+    white-haired illustration, QQ/Kugou a dark portrait).  Racing providers
+    returned whichever server answered first, so a NetEase player could show
+    QQ's cover.  Covers are now keyed and cached per catalogue, and only the
+    active player's catalogue is queried.  A player without a catalogue
+    mapping uses its SMTC thumbnail or the placeholder sleeve, never a
+    guessed web cover.
+    """
+    source = str(preferred_source or "").strip().lower()
+    if source not in ("netease", "qq", "kugou", "kuwo", "itunes", "deezer"):
+        return None
     pairs = _query_pairs(title, artist)
     p_title, p_artist = pairs[0]
     key = _cache_key(p_title, p_artist)
     if not key.strip("|"):
         return None
-    mkey = key + ("|@" + str(int(round(float(duration))))
-                  if duration else "|@0")
+    dur_tag = ("|@" + str(int(round(float(duration))))
+               if duration else "|@0")
+    mkey = key + "|" + source + dur_tag
     hit = _mem_cover.get(mkey)
     if hit:
         return hit
-    lk = _key_lock("cover:" + key)
+    lk = _key_lock("cover:" + key + ":" + source)
     with lk:
         hit = _mem_cover.get(mkey)
         if hit:
             return hit
         ent = _entry_get(key)
         if ent and _entry_duration_ok(ent, duration):
-            data = _load_cover_file(ent.get("cover"))
+            covers = (ent.get("covers")
+                      if isinstance(ent.get("covers"), dict) else {})
+            data = _load_cover_file(covers.get(source))
             if data:
                 _mem_cover[mkey] = data
                 return data
         data = None
-
-        def fetch_one(src):
-            try:
-                if src == "netease":
-                    for qt, qa in pairs[:3]:
-                        found = _find_song(qt, qa, duration)
-                        if found:
-                            got = _netease_pic(found[0], found[1])
-                            if got:
-                                return got
-                elif src == "qq":
-                    for qt, qa in pairs[:2]:
-                        got = _qq_cover(qt, qa, duration)
+        try:
+            if source == "netease":
+                for qt, qa in pairs[:3]:
+                    found = _find_song(qt, qa, duration)
+                    if found:
+                        got = _netease_pic(found[0], found[1])
                         if got:
-                            return got
-                elif src == "itunes":
-                    for qt, qa in pairs[:2]:
-                        got = _itunes_cover(qt, qa, duration)
-                        if got:
-                            return got
-                elif src == "deezer":
-                    for qt, qa in pairs[:2]:
-                        got = _deezer_cover(qt, qa, duration)
-                        if got:
-                            return got
-                elif src == "kugou":
-                    for qt, qa in pairs[:2]:
-                        got = _kugou_cover(qt, qa, duration)
-                        if got:
-                            return got
-                elif src == "kuwo":
-                    for qt, qa in pairs[:2]:
-                        got = _kuwo_cover(qt, qa, duration)
-                        if got:
-                            return got
-            except Exception:
-                return None
-            return None
-
-        # Run the four cover providers together.  A failing/slow provider
-        # (for example Deezer taking 4-8 s for an unavailable track) must not
-        # delay a cover that another provider can return in half a second.
-        results = queue.Queue()
-
-        def worker(src):
-            results.put(fetch_one(src))
-            return None
-
-        for src in ("netease", "qq", "kugou", "kuwo", "itunes",
-                    "deezer"):
-            threading.Thread(target=worker, args=(src,), daemon=True,
-                             name="cover-" + src).start()
-        # Kugou's search+image path can take 6-8 s on a slow route.  Give
-        # the parallel race enough time to surface a real cover instead of
-        # giving up at 5 s and leaving a permanent placeholder.
-        deadline = time.monotonic() + 15.0
-        remaining = 6
-        while remaining > 0:
-            left = deadline - time.monotonic()
-            if left <= 0:
-                break
-            try:
-                got = results.get(timeout=left)
-            except queue.Empty:
-                break
-            remaining -= 1
-            if got:
-                data = got
-                break
+                            data = got
+                            break
+            elif source == "qq":
+                for qt, qa in pairs[:2]:
+                    got = _qq_cover(qt, qa, duration)
+                    if got:
+                        data = got
+                        break
+            elif source == "kugou":
+                for qt, qa in pairs[:2]:
+                    got = _kugou_cover(qt, qa, duration)
+                    if got:
+                        data = got
+                        break
+            elif source == "kuwo":
+                for qt, qa in pairs[:2]:
+                    got = _kuwo_cover(qt, qa, duration)
+                    if got:
+                        data = got
+                        break
+            elif source == "itunes":
+                for qt, qa in pairs[:2]:
+                    got = _itunes_cover(qt, qa, duration)
+                    if got:
+                        data = got
+                        break
+            elif source == "deezer":
+                for qt, qa in pairs[:2]:
+                    got = _deezer_cover(qt, qa, duration)
+                    if got:
+                        data = got
+                        break
+        except Exception:
+            data = None
         if data:
-            name = _save_cover_file(key, data)
+            name = _save_cover_file(key, data, source)
             if name:
-                _entry_save(key, cover=name)
+                ent = _entry_get(key) or {}
+                covers = (ent.get("covers")
+                          if isinstance(ent.get("covers"), dict) else {})
+                covers = dict(covers)
+                covers[source] = name
+                fields = {"covers": covers}
+                if duration and not ent.get("duration"):
+                    fields["duration"] = float(duration)
+                _entry_save(key, **fields)
             _mem_cover[mkey] = data
             return data
     return None
@@ -2602,8 +2618,12 @@ def probe_provider(pid, title="", artist="", duration=None):
             "resolved": list(resolved) if resolved else None}
 
 
-def get_cached_song(title, artist="", duration=None):
-    """Instant disk-cache peek for the UI on a track change (no network)."""
+def get_cached_song(title, artist="", duration=None, preferred_source=None):
+    """Instant disk-cache peek for the UI on a track change (no network).
+
+    Only the active player's catalogue cover is returned; legacy single-cover
+    entries (which may have come from any racing provider) are ignored.
+    """
     try:
         pairs = _query_pairs(title, artist)
         key = _cache_key(*pairs[0])
@@ -2617,12 +2637,18 @@ def get_cached_song(title, artist="", duration=None):
         lyrics_ok = _source_enabled(ent.get("source"))
         lines = _unpack_lines(ent.get("lines") or []) if lyrics_ok else []
         cover = None
-        mkey = key + ("|@" + str(int(round(float(duration))))
-                      if duration else "|@0")
-        if ent.get("cover"):
-            cover = _mem_cover.get(mkey) or _load_cover_file(ent.get("cover"))
-            if cover:
-                _mem_cover[mkey] = cover
+        source = str(preferred_source or "").strip().lower()
+        if source:
+            covers = (ent.get("covers")
+                      if isinstance(ent.get("covers"), dict) else {})
+            name = covers.get(source)
+            if name:
+                mkey = (key + "|" + source
+                        + ("|@" + str(int(round(float(duration))))
+                           if duration else "|@0"))
+                cover = _mem_cover.get(mkey) or _load_cover_file(name)
+                if cover:
+                    _mem_cover[mkey] = cover
         resolved = tuple(ent["resolved"]) if ent.get("resolved") else None
         status = str(ent.get("status") or ("ok" if lines else "missing"))
         if lines and status != "ok":
@@ -2664,13 +2690,20 @@ def forget_song(title, artist="", duration=None):
             os.remove(_cache_path(key))
         except Exception:
             pass
-        cover = (ent or {}).get("cover")
-        path = _cover_path(cover) if cover else None
-        if path:
-            try:
-                os.remove(path)
-            except Exception:
-                pass
+        names = []
+        legacy = (ent or {}).get("cover")
+        if legacy:
+            names.append(legacy)
+        covers = (ent or {}).get("covers")
+        if isinstance(covers, dict):
+            names.extend(str(v) for v in covers.values() if v)
+        for cover in names:
+            path = _cover_path(cover)
+            if path:
+                try:
+                    os.remove(path)
+                except Exception:
+                    pass
     with _locks_guard:
         for cache in (_mem_search, _mem_lyrics, _mem_cover, _candidate,
                       _negative_until, _lrclib_mem, _qq_mem, _kugou_mem,

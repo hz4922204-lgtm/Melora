@@ -80,6 +80,7 @@ class PathAndResolutionTests(unittest.TestCase):
             value == "source" or int(value) < 1080
             for value, _label in choices))
         self.assertTrue(any("1920×1080" in label for _, label in choices))
+        self.assertIn("Follow window", choices[0][1])
         four_k = recorder.resolution_choices(3840, 2160)
         self.assertEqual([v for v, _l in four_k],
                          ["source", "1440", "1080", "720", "480"])
@@ -197,6 +198,42 @@ class MuxTests(unittest.TestCase):
             finally:
                 audio_only.close()
             self.assertGreater(samples, 20000)
+
+
+class OverlayTests(unittest.TestCase):
+    def test_hud_overlay_is_alpha_blended_and_does_not_mutate_capture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rec = recorder.ScreenRecorder(output_dir=folder, hwnd=0)
+            frame = np.full((100, 100, 3), 100, dtype=np.uint8)
+            overlay = np.zeros((20, 20, 4), dtype=np.uint8)
+            overlay[..., 0] = 100          # premultiplied blue
+            overlay[..., 3] = 128          # alpha
+            rec.set_overlay(overlay, (0.1, 0.1, 0.2, 0.2))
+            out = rec._composite_overlay(frame)
+            self.assertEqual(int(out[5, 5, 0]), 100)      # outside the HUD
+            self.assertEqual(int(frame[15, 15, 0]), 100)  # source untouched
+            alpha = 128 / 255.0
+            expected_blue = 100 + 100 * (1.0 - alpha)
+            expected_green = 100 * (1.0 - alpha)
+            self.assertAlmostEqual(float(out[15, 15, 0]),
+                                   expected_blue, delta=1.0)
+            self.assertAlmostEqual(float(out[15, 15, 1]),
+                                   expected_green, delta=1.0)
+            rec.clear_overlay()
+            self.assertIs(rec._composite_overlay(frame), frame)
+
+    def test_hud_overlay_resizes_to_the_requested_rectangle(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rec = recorder.ScreenRecorder(output_dir=folder, hwnd=0)
+            frame = np.zeros((200, 200, 3), dtype=np.uint8)
+            overlay = np.zeros((8, 8, 4), dtype=np.uint8)
+            overlay[..., 0] = 200
+            overlay[..., 3] = 255
+            rec.set_overlay(overlay, (0.1, 0.1, 0.5, 0.5))
+            out = rec._composite_overlay(frame)
+            self.assertGreater(int(out[50, 50, 0]), 190)
+            self.assertEqual(int(out[5, 5, 0]), 0)
+            self.assertEqual(out.shape, frame.shape)
 
 
 class SettingsAndDiagnosticsTests(unittest.TestCase):
