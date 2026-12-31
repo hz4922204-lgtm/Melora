@@ -34,6 +34,7 @@ This release ships the following changes; download links and SHA-256 hashes are 
 - Settings → Diagnostics: a live summary of the current player, local clocks, lyrics and audio; export a JSON that never contains tokens, lyric text or covers; open the data folder. `--probe` JSON now also includes version, platform, a settings summary and related fields while keeping `smtc` / `local`.
 - Engineering: `.github/workflows/tests.yml` runs the offline tests, layer self-check and native frame comparison on Windows; `installer/release.ps1` bumps the version, tests, builds the installer and zips, computes SHA-256, commits, tags, pushes and creates the GitHub release (`-BuildOnly` stops after the build).
 - Verification: the offline suite grew from 37 to **66 tests**, all passing. A live window verified the window and global hotkeys, real NetEase pause/resume/next/previous, automatic and manual update checks, and the diagnostics panel plus export.
+- Release and install check (2026-12-31): v1.2.0 is published on GitHub Releases with five assets whose sizes and SHA-256 match the local build. The installer silently upgraded v1.1.1; Installed apps shows `Melora 1.2.0`; settings, per-song offsets and tokens kept identical hashes and all 744 lyric-cache files were retained; the installed app started, rendered the current track and exited cleanly, and its `--probe` reports `version 1.2.0`. CI passed on the release commit.
 
 ## Features
 

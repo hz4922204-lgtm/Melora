@@ -65,7 +65,7 @@ releases.
 
 - silent upgrade over the old IExpress install while Melora was running;
 - running instance closed by the installer;
-- legacy uninstall registry entry removed and version shown as 1.1.1;
+- legacy uninstall registry entry removed and version shown as 1.2.0;
 - Desktop and Start Menu shortcuts point to `Melora.exe --gl`;
 - user caches, settings and token files retained across upgrade;
 - silent uninstall removed app files, shortcuts and Installed apps entry while
@@ -84,3 +84,19 @@ releases.
 - The installed `Melora.exe --gl` started with a visible 1280x720 window,
   stayed responsive, rendered the current track and exited cleanly;
   `melora_crash.log` stayed at 0 bytes.
+
+### v1.2.0 verification (2026-12-31)
+
+- `Melora-Setup.exe` (52,222,060 bytes, SHA-256
+  `335EC497E6AA80B50B71C7E28A83B149BAB12DDFDC3EBB21CE09787FBA69C0EA`)
+  installed silently over the existing v1.1.1 install with exit code 0.
+- Installed apps shows `Melora 1.2.0`; the installed README/CHANGELOG are the
+  v1.2.0 versions, `assets/melora.ico` and `assets/melora.png` are the new
+  icon, and `Melora.exe` matches the dist build
+  (`0D7EE29056B955556BEA2015B45881B3126049D0B73D0E0E3BE46A3748ACA84E`).
+- `viz_config.json`, `lyric_offsets.json` and `网易云API.txt` kept identical
+  SHA-256 hashes; all 744 files under `lrc_cache\` were retained.
+- The installed `Melora.exe --gl` started with a visible 1280x720 window,
+  stayed responsive, rendered the current track and exited cleanly;
+  `melora_crash.log` stayed at 0 bytes. The installed `--probe` reports
+  `version: 1.2.0`.
