@@ -22,14 +22,15 @@ binaries. `Melora.spec` also excludes OpenCV (`cv2`), which
 `recorder.py` installs a tiny stub when the frozen app imports
 `windows-capture`.
 
-The v1.2.2 PyInstaller onedir bundle is 252.2 MB / 947 files (the v1.2.1
-bundle was 248.5 MB / 932 files and v1.2.0 was 184.8 MB). `installer/release.ps1 -Version 1.2.2` rebuilds
+The v1.2.2 PyInstaller onedir bundle was 252.2 MB / 947 files (the v1.2.1
+bundle was 248.5 MB / 932 files and v1.2.0 was 184.8 MB); v1.2.3 uses the
+same dependency set. `installer/release.ps1 -Version 1.2.3` rebuilds
 the Inno Setup installer from it, uploads the installer, both zips and the
 existing demo videos, and appends the asset sizes/SHA-256 hashes to the
 release notes. See `THIRD_PARTY_NOTICES.md` for the FFmpeg and
 windows-capture licences.
 
-The v1.2.2 installer produced by this step is 70,916,557 bytes (SHA-256
+The v1.2.2 installer produced by this step was 70,916,557 bytes (SHA-256
 `40CE2303A156F4FB69A37F734EA8DF41FE4E3C68C6A08BCA29D6A75DFCE713F7`). It
 silently upgraded the local 1.2.1 install with exit code 0 and preserved the
 user data; the installed 1.2.2 window-recording audit passed 25/25. Note that
@@ -54,15 +55,15 @@ From the repository root, with a clean `main` that contains `origin/main`
 (local release commits may be ahead) and `gh` logged in:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\installer\release.ps1 -Version 1.2.2
+powershell -ExecutionPolicy Bypass -File .\installer\release.ps1 -Version 1.2.3
 ```
 
 The script checks the version/tag/working tree, reads release notes from the
-`## v1.2.2` section of `CHANGELOG.md` (or `-NotesFile`), updates
+`## v1.2.3` section of `CHANGELOG.md` (or `-NotesFile`), updates
 `melora_version.py` and `installer/Melora.iss` together, runs the offline
 tests, layer self-check and native check, builds `Melora-Setup.exe`, creates
-`Melora-v1.2.2-Windows-Standalone.zip` and the git-archive source zip,
-computes SHA-256, commits and tags `v1.2.2`, pushes `main` and the tag, and
+`Melora-v1.2.3-Windows-Standalone.zip` and the git-archive source zip,
+computes SHA-256, commits and tags `v1.2.3`, pushes `main` and the tag, and
 creates the GitHub release with the installer, both zips and any existing demo
 videos.  A `## 下载与校验` section with each asset's size and SHA-256 is
 appended to the release notes automatically.  `-BuildOnly` stops after the installer and standalone zip (nothing is

@@ -80,6 +80,37 @@ def normalize_resolution(value):
     return str(height) if height in RESOLUTION_HEIGHTS else "source"
 
 
+def _frame_slot(elapsed, fps):
+    """Wall-clock frame slot for the encoder timeline.
+
+    Frames are stamped by the real time they were captured, not by how many
+    frames the encoder managed to produce.  If encoding falls behind, the
+    content skips ahead instead of being played back in slow motion.
+    """
+    try:
+        return max(0, int(float(elapsed) * float(fps) + 1e-6))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _tail_pad_end(last_pts, target_frames, fps, max_seconds=0.4):
+    """Exclusive PTS bound for the duplicate last frame at stop.
+
+    Normally only the gap between the last encoded slot and the stop wall
+    time is padded (zero to two frames at 30 fps).  Capping it prevents a
+    long frozen tail when the encoder fell far behind: the video then ends at
+    real content time instead of showing a static picture for seconds.
+    """
+    try:
+        if last_pts < 0:
+            return 0
+        limit = last_pts + 1 + max(1, int(round(float(max_seconds)
+                                                * float(fps))))
+        return max(last_pts + 1, min(int(target_frames), limit))
+    except (TypeError, ValueError):
+        return 0
+
+
 def target_size(source_w, source_h, resolution):
     """Output dimensions for a source screen; aspect ratio is preserved."""
     sw = max(2, int(source_w or 2))
@@ -359,6 +390,7 @@ class ScreenRecorder:
         self.width = 0
         self.height = 0
         self.frames = 0
+        self.duration = 0.0
         self.audio_ok = False
         self.has_audio = False
         self.audio_requested = self.include_audio
@@ -403,6 +435,8 @@ class ScreenRecorder:
         if self.state == "stopping" and self._t0:
             return max(0.0, (self._stopped_monotonic or time.monotonic())
                        - self._t0)
+        if self.finished and self.duration:
+            return self.duration
         if self.finished and self.frames:
             return self.frames / float(self.fps)
         return 0.0
@@ -697,12 +731,26 @@ class ScreenRecorder:
             hh = min(h - sy0, height - dy0)
             if ww <= 0 or hh <= 0:
                 return out_frame
-            part = src[sy0:sy0 + hh, sx0:sx0 + ww].astype(np.float32)
-            alpha = part[..., 3:4] / 255.0
-            under = out_frame[dy0:dy0 + hh, dx0:dx0 + ww].astype(np.float32)
-            blended = part[..., :3] + under * (1.0 - alpha)
-            out_frame[dy0:dy0 + hh, dx0:dx0 + ww] = np.clip(
-                blended, 0, 255).astype(np.uint8)
+            # The HUD is mostly transparent (about 8% of its pixels have
+            # alpha > 0).  Blending only those pixels with integer maths is
+            # ~4-5x faster than converting the whole plate to float32, which
+            # matters because this runs on the encoder thread: the previous
+            # 21-24 ms float blend capped encoding at ~20-25 fps, so the
+            # fixed 30 fps timeline played the galaxy in slow motion and
+            # padded the stop with a long frozen last frame.
+            part = src[sy0:sy0 + hh, sx0:sx0 + ww]
+            alpha = part[..., 3]
+            ys, xs = np.nonzero(alpha)
+            if len(ys) == 0:
+                return out_frame
+            a = alpha[ys, xs].astype(np.uint16)
+            inv = 255 - a
+            tint = part[ys, xs, :3].astype(np.uint16)
+            under = out_frame[dy0:dy0 + hh, dx0:dx0 + ww]
+            base = under[ys, xs].astype(np.uint16)
+            blended = tint + (base * inv[:, None] + 127) // 255
+            np.minimum(blended, 255, out=blended)
+            under[ys, xs] = blended.astype(np.uint8)
             return out_frame
         except Exception:
             return frame
@@ -712,15 +760,27 @@ class ScreenRecorder:
         container = self._video_container
         stream = self._video_stream
         width, height = self.width, self.height
-        frame_idx = 0
+        frames_written = 0
         last_array = None
+        last_pts = -1
         try:
-            next_t = self._t0
             interval = 1.0 / float(self.fps)
+            next_t = self._t0
             while not self._stop_event.is_set():
                 now = time.monotonic()
                 if now < next_t:
                     self._stop_event.wait(min(next_t - now, 0.02))
+                    continue
+                # Stamp frames by wall-clock time.  The old code numbered
+                # frames sequentially, so whenever encoding fell behind the
+                # galaxy played in slow motion and the tail was padded with
+                # a frozen last frame.  Now a missed slot is skipped (the
+                # video jumps ahead to real time) instead of stretching it.
+                slot = _frame_slot(now - self._t0, self.fps)
+                if slot <= last_pts:
+                    next_t = self._t0 + (last_pts + 1) * interval
+                    self._stop_event.wait(
+                        min(max(0.0, next_t - now), 0.02))
                     continue
                 with self._frame_lock:
                     array = self._latest_frame
@@ -734,23 +794,25 @@ class ScreenRecorder:
                                            format="yuv420p")
                 else:
                     frame = frame.reformat(format="yuv420p")
-                frame.pts = frame_idx
+                frame.pts = slot
                 frame.time_base = Fraction(1, self.fps)
                 for packet in stream.encode(frame):
                     container.mux(packet)
                 last_array = array
-                frame_idx += 1
-                next_t += interval
-                # If the machine cannot keep up, drop the missed slots now.
-                # The tail is padded at stop so the video still spans the
-                # full wall-clock duration of the audio.
-                if time.monotonic() - next_t > 0.25:
-                    next_t = time.monotonic()
+                last_pts = slot
+                frames_written += 1
+                next_t = self._t0 + (slot + 1) * interval
 
-            elapsed = max(0.0, time.monotonic() - self._t0)
-            target_frames = int(round(elapsed * self.fps))
+            stop_at = self._stopped_monotonic or time.monotonic()
+            elapsed = max(0.0, stop_at - self._t0)
+            target_frames = max(1, int(round(elapsed * self.fps)))
+            # Bridge the small gap between the last encoded slot and the
+            # stop moment.  The cap (0.4 s) prevents a multi-second frozen
+            # tail if the encoder was badly starved or stalled.
+            pad_end = _tail_pad_end(last_pts, target_frames, self.fps)
             if last_array is not None:
-                while frame_idx < target_frames:
+                while last_pts + 1 < pad_end:
+                    last_pts += 1
                     frame = av.VideoFrame.from_ndarray(
                         last_array, format="bgr24")
                     if frame.width != width or frame.height != height:
@@ -758,22 +820,26 @@ class ScreenRecorder:
                                                format="yuv420p")
                     else:
                         frame = frame.reformat(format="yuv420p")
-                    frame.pts = frame_idx
+                    frame.pts = last_pts
                     frame.time_base = Fraction(1, self.fps)
                     for packet in stream.encode(frame):
                         container.mux(packet)
-                    frame_idx += 1
+                    frames_written += 1
             for packet in stream.encode():
                 container.mux(packet)
             container.close()
-            self.frames = frame_idx
+            self.frames = frames_written
+            self.duration = ((last_pts + 1) / float(self.fps)
+                             if last_pts >= 0 else 0.0)
         except Exception as exc:
             self.video_error = f"{type(exc).__name__}: {exc}"
             try:
                 container.close()
             except Exception:
                 pass
-            self.frames = frame_idx
+            self.frames = frames_written
+            self.duration = ((last_pts + 1) / float(self.fps)
+                             if last_pts >= 0 else 0.0)
         finally:
             self.ended_event.set()
 
@@ -997,8 +1063,9 @@ class ScreenRecorder:
         return self._result(wall_elapsed=stop_wall - self._t0)
 
     def _result(self, wall_elapsed=None):
-        duration = (self.frames / float(self.fps) if self.frames
-                    else max(0.0, wall_elapsed or 0.0))
+        duration = (self.duration if self.duration
+                    else (self.frames / float(self.fps) if self.frames
+                          else max(0.0, wall_elapsed or 0.0)))
         return {
             "ok": True,
             "path": self.final_path,

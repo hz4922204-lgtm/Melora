@@ -94,6 +94,23 @@ class PathAndResolutionTests(unittest.TestCase):
         self.assertEqual(recorder.format_duration(3661), "1:01:01")
         self.assertEqual(recorder.format_duration("bad"), "00:00")
 
+    def test_frame_slots_follow_wall_clock_when_encoding_falls_behind(self):
+        # PTS is derived from real elapsed time, so a late encoder skips
+        # ahead instead of stretching the content into slow motion.
+        self.assertEqual(recorder._frame_slot(0.0, 30), 0)
+        self.assertEqual(recorder._frame_slot(1.0, 30), 30)
+        self.assertEqual(recorder._frame_slot(10.0, 30), 300)
+        self.assertEqual(recorder._frame_slot(1.9999, 30), 59)
+        self.assertEqual(recorder._frame_slot(2.5, 30), 75)
+        self.assertEqual(recorder._frame_slot(-3.0, 30), 0)
+
+    def test_tail_padding_bridges_only_the_stop_gap_and_is_capped(self):
+        self.assertEqual(recorder._tail_pad_end(-1, 300, 30), 0)
+        self.assertEqual(recorder._tail_pad_end(299, 300, 30), 300)
+        self.assertEqual(recorder._tail_pad_end(295, 300, 30), 300)
+        # Encoder 6.7 s behind: at most 0.4 s (12 frames) of frozen padding.
+        self.assertEqual(recorder._tail_pad_end(100, 300, 30), 113)
+
     def test_unique_output_path_avoids_collisions(self):
         with tempfile.TemporaryDirectory() as folder:
             now = 1800000000
@@ -234,6 +251,28 @@ class OverlayTests(unittest.TestCase):
             self.assertGreater(int(out[50, 50, 0]), 190)
             self.assertEqual(int(out[5, 5, 0]), 0)
             self.assertEqual(out.shape, frame.shape)
+
+    def test_transparent_hud_pixels_leave_the_capture_untouched(self):
+        # Only alpha > 0 pixels are blended.  Transparent pixels may carry
+        # premultiplied RGB garbage and must not tint the frame.
+        with tempfile.TemporaryDirectory() as folder:
+            rec = recorder.ScreenRecorder(output_dir=folder, hwnd=0)
+            frame = np.zeros((100, 100, 3), dtype=np.uint8)
+            frame[..., 0] = 40
+            frame[..., 1] = 50
+            frame[..., 2] = 60
+            overlay = np.full((20, 20, 4), 250, dtype=np.uint8)
+            overlay[..., 3] = 0
+            overlay[5:10, 5:10, 3] = 255
+            rec.set_overlay(overlay, (0.0, 0.0, 0.2, 0.2))
+            out = rec._composite_overlay(frame)
+            np.testing.assert_array_equal(out[:5, :5], frame[:5, :5])
+            np.testing.assert_array_equal(out[10:20, 10:20],
+                                          frame[10:20, 10:20])
+            self.assertEqual(int(out[7, 7, 0]), 250)
+            self.assertEqual(int(out[7, 7, 1]), 250)
+            self.assertEqual(int(out[7, 7, 2]), 250)
+            self.assertEqual(int(frame[7, 7, 0]), 40)  # source untouched
 
 
 class SettingsAndDiagnosticsTests(unittest.TestCase):
