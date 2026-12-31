@@ -2,7 +2,7 @@
 ; Build from the repository root with installer\build_installer.ps1.
 
 #define AppName "Melora"
-#define AppVersion "1.1.1"
+#define AppVersion "1.2.0"
 #define AppPublisher "hz4922204-lgtm"
 #define AppURL "https://github.com/hz4922204-lgtm/Melora"
 #define AppExeName "Melora.exe"
@@ -30,7 +30,7 @@ SetupIconFile=..\assets\melora.ico
 UninstallDisplayIcon={app}\assets\melora.ico
 UninstallDisplayName={#AppName}
 LicenseFile=..\LICENSE
-VersionInfoVersion=1.1.1.0
+VersionInfoVersion=1.2.0.0
 VersionInfoTextVersion={#AppVersion}
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription=Melora Setup
