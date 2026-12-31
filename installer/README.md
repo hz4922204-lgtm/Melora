@@ -152,3 +152,30 @@ releases.
   reports `version: 1.2.2`. The desktop shortcut description was updated to
   `Melora 1.2.2`, still targets `Melora.exe --gl`, and was launched
   successfully.
+
+### v1.2.3 verification (2026-12-31)
+
+- `Melora-Setup.exe` (70,920,677 bytes, SHA-256
+  `4769988DF69C95583EF10AAB2907432A55EE7E408035A70787573D602281D44F`)
+  installed silently over the existing v1.2.2 install with exit code 0.
+- Installed apps reports version 1.2.3; the installed README/CHANGELOG are
+  the v1.2.3 versions, and `Melora.exe` matches the final frozen build
+  (`A215FD64BFD12AD3BC448CE83F657FB4BCEB7426FD61082D5A62E5F8981F98A5`,
+  8,591,107 bytes).
+- `viz_config.json`, `lyric_offsets.json` and `网易云API.txt` kept identical
+  SHA-256 hashes; all 769 pre-existing files under `lrc_cache\` were present
+  and unchanged immediately after installation. Running the installed app
+  then applied the existing `prune_cache` cap (240 cover files; 522 lyric
+  entries remained), clearing 8 older cover images.
+- The installed recording audit passed **26/26** with the new real-time pace
+  check: 1280x720, 191 frames, 6.50 s, 10,142,469 bytes, 29.38 fps, longest
+  still run 1 frame, last-10-frame motion mean 4.34, AAC 48 kHz stereo with
+  the 440 Hz test tone, occluder and cursor absent (0 / 0 / 0 / 0 sampled
+  magenta pixels) while the lyric HUD was composited, `WDA=0x11`, no temp
+  files, clean exit 0, and `--probe` reports `version: 1.2.3`.
+- The final frozen-build audit also passed 26/26: 1280x720, 221 frames,
+  9.03 s, 24.65 fps in that run (some slots skipped; another run reached
+  30.0 fps / 271 frames), longest still run 0 frames, last-10-frame motion
+  mean 5.96. Both runs stayed real-time with no frozen run; the earlier
+  v1.2.2 slow-motion/frozen-tail defect is gone. The desktop shortcut
+  description was updated to `Melora 1.2.3` and launched successfully.
