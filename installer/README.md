@@ -161,7 +161,7 @@ releases.
 - Installed apps reports version 1.2.3; the installed README/CHANGELOG are
   the v1.2.3 versions, and `Melora.exe` matches the final frozen build
   (`A215FD64BFD12AD3BC448CE83F657FB4BCEB7426FD61082D5A62E5F8981F98A5`,
-  8,591,107 bytes).
+  8,592,452 bytes).
 - `viz_config.json`, `lyric_offsets.json` and `网易云API.txt` kept identical
   SHA-256 hashes; all 769 pre-existing files under `lrc_cache\` were present
   and unchanged immediately after installation. Running the installed app
