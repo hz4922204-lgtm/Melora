@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$NotesFile = "",
     [switch]$SkipTests,
@@ -203,7 +203,11 @@ if (-not $gh) { $gh = Resolve-Gh }
 $hashBlocks = @()
 foreach ($asset in $assets) {
     $item = Get-Item -LiteralPath $asset
-    $hashBlocks += ("**{0}**（{1} 字节）`nSHA-256：``{2}``" -f $item.Name, $item.Length, (Get-Sha256 $asset))
+    # Keep the -f format string ASCII-only. Windows PowerShell 5.1 reads a
+    # BOM-less UTF-8 .ps1 as ANSI, and non-ASCII characters in this format
+    # string previously swallowed the {1} placeholder ("Input string was not
+    # in a correct format").  The script itself is stored as UTF-8 with BOM.
+    $hashBlocks += ("**{0}** ({1} bytes)`nSHA-256: ``{2}``" -f $item.Name, $item.Length, (Get-Sha256 $asset))
 }
 $appendix = "`n`n## 下载与校验`n`n" + ($hashBlocks -join "`n`n") + "`n"
 $releaseNotes = Join-Path ([System.IO.Path]::GetTempPath()) "melora_release_notes_$Version.md"

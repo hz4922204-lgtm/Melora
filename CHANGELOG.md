@@ -34,12 +34,21 @@
   - 冻结版提示窗 `WDA_EXCLUDEFROMCAPTURE=0x11`，录屏帧中提示位置与模板差异 49.24–49.30，未入画；关闭主窗口后进程正常退出（退出码 0），`melora_crash.log` 为 0 字节，无临时文件。
   - 包内：`windows_capture.pyd`、`av.libs\avcodec-*.dll` 与 `libx264-*.dll` 各一份；`cv2` 不存在；不再包含 Cython/IPython/Matplotlib/Pandas/SQLAlchemy。冻结目录 248.5 MB。
 
+### 发布、安装与 CI（2026-12-31）
+
+- 发布：`release.ps1 -Version 1.2.1 -NotesFile ...` 完成测试、构建、提交、打 tag、推送；GitHub Release v1.2.1 已发布并设为 Latest，5 个资产的大小与 SHA-256 与本地一致，v1.2.0 和 v1.1.1 的 Release 与资产保持原样。提交：`b08622a`（功能）和 `3044129`（Release v1.2.1），tag `v1.2.1`。
+- 产物：安装器 70,895,142 字节、SHA-256 `C7BDEF63DEA468DF6F0F4024C99765D42716CE015F1D67C264CD4B73C597AB0C`；免安装 zip 103,997,118 字节 / 944 文件、`EC17325B983951E9461C9B3D73905BF8A0BEC998511D316D419D1DA683DFDD09`；源码 zip 4,111,561 字节、`EA3D8509F8418D7877C0AFF0E5A53C4CAA4BB98B1F6FD50D9DDCE4D897F17C6B`；两个演示视频哈希不变。
+- 安装器实机验证：静默覆盖本机 v1.2.0，退出码 0；“应用和功能”显示 `Melora 1.2.1`；`viz_config.json`（`D8FD07…`）、`lyric_offsets.json`（`1A10B1…`）、`网易云API.txt`（`661AAD…`）哈希不变，744 个 `lrc_cache` 文件全部保留；安装的 `Melora.exe` 与构建产物一致（`97184BF7F549175AA5DA85DFB0446F00137F831507CDF3D9C45F5AF19E0373F3`）；安装版 README/CHANGELOG 为 v1.2.1。
+- 安装版录屏审计（`_audit/installed_recording_check.py`，**20 项全部通过**）：1080p/30 fps、269 帧、8.967s、13,493,157 字节；AAC 48 kHz 立体声 8.9s、RMS 0.223、主频 440.0 Hz；提示窗 `WDA=0x11`，录屏帧中提示位置与模板差异 49.29–49.31，未入画；无临时文件；正常退出（0）；`--probe` 输出 `version=1.2.1`。
+- 桌面快捷方式：`C:\Users\31376\Desktop\Melora.lnk` → `C:\Users\31376\AppData\Local\Programs\Melora\Melora.exe --gl`，图标取安装版 `assets\melora.ico`，说明 `Melora 1.2.1`；通过该快捷方式启动验证：进程路径为最新安装版、窗口正常响应、关闭干净。开始菜单快捷方式指向同一最新版。
+- CI：发布提交 `3044129` 的 `tests` run `52963762768` 为 success；后续文档提交也会重新跑 CI。
+- 发布脚本修复：`release.ps1` 最后追加哈希时，Windows PowerShell 5.1 把无 BOM 的 UTF-8 脚本按 ANSI 读，中文格式串吞掉了 `{1}` 占位符，报 “Input string was not in a correct format”；构建、提交、tag、推送均已成功，Release 由我按相同内容手动补齐。脚本现已改成 ASCII `-f` 格式串并保存为 UTF-8 with BOM，下一次发布直接可用。
+
 ### 还没做 / 已知限制
 
 - 只录 Melora 所在屏幕的整块画面，不提供窗口/区域选择、摄像头、麦克风、画中画或 60 fps；屏幕上的其它窗口、鼠标指针、Melora 的 HUD/顶栏会入画（提示浮层和设置面板除外）。
 - 多屏和混合 DPI 没有实机验证；本机只有一块 1920×1080、100% 缩放的屏幕。提示浮层排除依赖 Windows 10 2004+；更老的系统走“开始前短暂提示、录制中不显示”的降级路径，未实机验证。
 - 系统声音不可用时仍会保存无声视频；正常浮层标“仅画面”，停止后 HUD 和设置页会说明。没有音频设备或声音设备被独占时会走这条路径。
-- 安装器（Inno Setup）在本轮重建并发布；安装版验证结果补在发布记录里。
 - v1.2.0 的 Release、安装包和已下载文件保持原样；v1.2.1 是新的 Latest。
 
 ## v1.2.0 — 2026-12-31

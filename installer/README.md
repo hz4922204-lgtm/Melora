@@ -29,6 +29,15 @@ existing demo videos, and appends the asset sizes/SHA-256 hashes to the
 release notes. See `THIRD_PARTY_NOTICES.md` for the FFmpeg and
 windows-capture licences.
 
+The v1.2.1 installer produced by this step is 70,895,142 bytes (SHA-256
+`C7BDEF63DEA468DF6F0F4024C99765D42716CE015F1D67C264CD4B73C597AB0C`). It
+silently upgraded the local 1.2.0 install with exit code 0 and preserved the
+user data; the installed 1.2.1 recording audit passed 20/20. Note that
+`release.ps1` is saved as UTF-8 with BOM and uses an ASCII-only `-f` format
+string for the hash blocks: Windows PowerShell 5.1 reads a BOM-less UTF-8
+script as ANSI, and Chinese characters in that format string once swallowed
+the `{1}` placeholder. Keep both properties when editing the script.
+
 From the repository root:
 
 ```powershell

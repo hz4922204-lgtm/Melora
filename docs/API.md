@@ -284,7 +284,7 @@ lrc_cache\            歌词条目 JSON 与 covers\ 封面文件
 | Amazon Music | 9.4.0.2386 | 我已安装，播放需要登录；歌词走 LRCLIB |
 | 媒体快捷键 | v1.2.0 | 窗口内 `Space` / 小键盘 `4` / `6` 和全局 `Ctrl+Alt+Space` / `Ctrl+Alt+小键盘 4` / `6` 在真实 Melora 窗口验证；网易云 3.1.45 没有 SMTC 会话，经系统媒体键完成暂停、继续、下一首和上一首；QQ 音乐 22.22 有 SMTC 会话时直接调用会话的 toggle，从暂停恢复播放成功 |
 | 更新检查与诊断 | v1.2.0 | 自动和手动检查都从 GitHub 取到当时的 `v1.1.1` 并判定已是最新（发布前）；设置 → 诊断 面板与 JSON 导出实测通过（`_audit/live_v112_check.py` / `live_v112_diagnostics.json`） |
-| 内置录屏 | v1.2.1 | 真实窗口 + 真实 `Ctrl+Alt+R`（64 项）：1080p/30 fps 带 AAC 系统声音（7.30s，219 帧，440 Hz 测试音，`ffmpeg` 解码通过）；720p 无声 3.17s；480p 录制中关窗自动保存；异常输出目录提示且不生成文件；提示浮层 `WDA_EXCLUDEFROMCAPTURE=0x11`，1080p 录屏帧中未出现（模板差异约 40–52），屏幕上为原生圆角区域、四角与背景一致（无白框）。冻结版（19 项）：1080p/30 fps 4.64s、AAC 立体声 440 Hz、`WDA=0x11`、提示未入画（49.24–49.30）、正常退出 0，包 248.5 MB。见 `_audit/live_recording_check.json` / `frozen_recording_check.json` |
+| 内置录屏 | v1.2.1 | 真实窗口 + 真实 `Ctrl+Alt+R`（64 项）：1080p/30 fps 带 AAC 系统声音（7.30s，219 帧，440 Hz 测试音，`ffmpeg` 解码通过）；720p 无声 3.17s；480p 录制中关窗自动保存；异常输出目录提示且不生成文件；提示浮层 `WDA_EXCLUDEFROMCAPTURE=0x11`，1080p 录屏帧中未出现（模板差异约 40–52），屏幕上为原生圆角区域、四角与背景一致（无白框）。冻结版（19 项）：1080p/30 fps 4.64s、AAC 立体声 440 Hz、`WDA=0x11`、提示未入画（49.24–49.30）、正常退出 0，包 248.5 MB。安装版（20 项）：1080p/30 fps 8.97s、AAC 立体声 440 Hz、`WDA=0x11`、提示未入画（49.29–49.31）、`--probe` 输出 1.2.1、正常退出 0。见 `_audit/live_recording_check.json` / `frozen_recording_check.json` / `installed_recording_check.json` |
 
 ## 6. 实现参考
 
