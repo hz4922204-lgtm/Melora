@@ -22,15 +22,17 @@ binaries. `Melora.spec` also excludes OpenCV (`cv2`), which
 `recorder.py` installs a tiny stub when the frozen app imports
 `windows-capture`.
 
-The v1.2.2 PyInstaller onedir bundle is 252.8 MB / 951 files (the v1.2.1
+The v1.2.2 PyInstaller onedir bundle is 252.2 MB / 947 files (the v1.2.1
 bundle was 248.5 MB / 932 files and v1.2.0 was 184.8 MB). `installer/release.ps1 -Version 1.2.2` rebuilds
 the Inno Setup installer from it, uploads the installer, both zips and the
 existing demo videos, and appends the asset sizes/SHA-256 hashes to the
 release notes. See `THIRD_PARTY_NOTICES.md` for the FFmpeg and
 windows-capture licences.
 
-The v1.2.2 installer produced by this step, its SHA-256 and the install
-verification are recorded in the v1.2.2 section below. Note that
+The v1.2.2 installer produced by this step is 70,916,557 bytes (SHA-256
+`40CE2303A156F4FB69A37F734EA8DF41FE4E3C68C6A08BCA29D6A75DFCE713F7`). It
+silently upgraded the local 1.2.1 install with exit code 0 and preserved the
+user data; the installed 1.2.2 window-recording audit passed 25/25. Note that
 `release.ps1` is saved as UTF-8 with BOM and uses an ASCII-only `-f` format
 string for the hash blocks: Windows PowerShell 5.1 reads a BOM-less UTF-8
 script as ANSI, and Chinese characters in that format string once swallowed
@@ -125,3 +127,27 @@ releases.
   stayed responsive, rendered the current track and exited cleanly;
   `melora_crash.log` stayed at 0 bytes. The installed `--probe` reports
   `version: 1.2.0`.
+
+### v1.2.2 verification (2026-12-31)
+
+- `Melora-Setup.exe` (70,916,557 bytes, SHA-256
+  `40CE2303A156F4FB69A37F734EA8DF41FE4E3C68C6A08BCA29D6A75DFCE713F7`)
+  installed silently over the existing v1.2.1 install with exit code 0.
+- Installed apps reports version 1.2.2; the installed README/CHANGELOG are
+  the v1.2.2 versions, and `Melora.exe` matches the final frozen build
+  (`AECA1294F0B652DD1E1EF43CC7BE104BE9CF1B4DD838040ED116190AAD5AA11E`,
+  8,591,107 bytes).
+- `viz_config.json`, `lyric_offsets.json` and `网易云API.txt` kept identical
+  SHA-256 hashes; all 759 pre-existing files under `lrc_cache\` were present
+  and unchanged immediately after installation. Running the installed app
+  then applied the existing `prune_cache` cap (240 cover files; 513 lyric
+  entries remained), clearing 8 older cover images.
+- The installed window-recording audit passed **25/25**: 1280x720 / 30 fps,
+  188 frames, 6.30 s, 7,824,747 bytes, AAC 48 kHz stereo with the 440 Hz test
+  tone; a top-most magenta occluder (210,000 pixels on the desktop
+  screenshot) and the mouse pointer were not captured (0 / 0 / 0 / 0 sampled
+  magenta pixels) while the lyric HUD was composited (2,458 / 2,189 / 1,897 /
+  1,880 bright pixels); `WDA=0x11`; no temp files; clean exit 0; `--probe`
+  reports `version: 1.2.2`. The desktop shortcut description was updated to
+  `Melora 1.2.2`, still targets `Melora.exe --gl`, and was launched
+  successfully.

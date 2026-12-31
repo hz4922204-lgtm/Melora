@@ -29,7 +29,16 @@
   - 窗口录屏（带 440 Hz 测试音）：1280×720、30 fps、170 帧、5.70s、4,926,186 字节；AAC 48 kHz 立体声 5.70s、RMS 0.316、主频 440.0 Hz；`ffmpeg -f null -` 解码退出码 0。录制期间一个 500×420 的品红遮挡窗口（桌面上 >200,000 个匹配像素）和鼠标指针都盖在 Melora 上：4 个采样帧里品红像素为 0 / 0 / 1 / 0（那 1 个是封面插画自身的紫色，远小于遮挡窗口），HUD 区域亮像素 4,826 / 4,786 / 4,743 / 4,476——遮挡窗口、桌面和光标都没有入画，歌词/HUD 完整保留。
   - 全屏：源变为 1920×1080，选择 720p 并关闭声音，录出 1280×720、30 fps、96 帧、3.20s 的无声 H.264，仍含 HUD 且无遮挡像素。
   - 480p 录制中关窗：窗口先等待保存再关闭，产出 852×480、30 fps、67 帧、2.23s 的 MP4，仍含 HUD；无临时文件残留。
-- 冻结版审计（`_audit/window_recording_check.py frozen`，**25 项全部通过**，记录在 `_audit/frozen_window_recording_check.json`）：PyInstaller 打包后的 `Melora.exe` 只用真实 `Ctrl+Alt+R` 驱动。录出 1280×720、30 fps、268 帧、8.93s、9,404,684 字节的 MP4；AAC 48 kHz 立体声 8.88s、RMS 0.202、440 Hz 测试音（440 Hz 频带信噪比 402）；`ffmpeg` 解码退出码 0；音视频时长相差 0.05s。500×420 的品红遮挡窗口（桌面截图 210,000 个匹配像素）和鼠标指针盖在 Melora 上时，4 个采样帧的品红像素为 0 / 0 / 0 / 0，HUD 亮像素 1,032 / 866 / 873 / 1,023；REC 胶囊 `WDA=0x11`；无临时文件，`melora_crash.log` 为 0 字节；关闭主窗口后进程自然退出（退出码 0）；`--probe` 输出 `version=1.2.2`。冻结目录 252.8 MB / 951 文件（免安装 zip 944 文件）。
+- 冻结版审计（`_audit/window_recording_check.py frozen`，**25 项全部通过**，记录在 `_audit/frozen_window_recording_check.json`）：对最终发布构建的 PyInstaller `Melora.exe`，只用真实 `Ctrl+Alt+R` 驱动。录出 1280×720、30 fps、268 帧、8.93s、10,776,439 字节的 MP4；AAC 48 kHz 立体声 8.90s、RMS 0.208、440 Hz 测试音（440 Hz 频带信噪比 52.99）；`ffmpeg` 解码退出码 0；音视频时长相差 0.03s。500×420 的品红遮挡窗口（桌面截图 210,000 个匹配像素）和鼠标指针盖在 Melora 上时，4 个采样帧的品红像素为 0 / 0 / 0 / 0，HUD 亮像素 2,742 / 2,665 / 2,538 / 2,352；REC 胶囊 `WDA=0x11`；无临时文件，`melora_crash.log` 为 0 字节；关闭主窗口后进程自然退出（退出码 0）；`--probe` 输出 `version=1.2.2`。冻结目录 252.2 MB / 947 文件（免安装 zip 944 文件）。
+
+### 发布、安装与 CI（2026-12-31）
+
+- 发布：`release.ps1 -Version 1.2.2 -NotesFile ...` 完成测试、构建、提交、打 tag、推送并创建 Release；GitHub Release v1.2.2 已发布并设为 Latest，5 个资产的大小与 SHA-256 与本地一致，v1.2.1 的 Release 与资产保持原样。提交：`86fa39e`（功能、测试与文档）和 `eb11178`（Release v1.2.2），tag `v1.2.2`。
+- 产物：安装器 70,916,557 字节、SHA-256 `40CE2303A156F4FB69A37F734EA8DF41FE4E3C68C6A08BCA29D6A75DFCE713F7`；免安装 zip 104,013,665 字节 / 944 文件、`70D459A981530E4EEBB75439D915551D87CD08649C75C6C99432D56EC6184D99`；源码 zip 4,126,615 字节、`F570A84D65D3833B3FF68C1E497B5E64A9CD8F1BE58FA4BAFFEEE0A3AB2C6CB8`；两个演示视频哈希不变（`0C13A396…`、`EC57E9A5…`）。
+- 安装器实机验证：静默覆盖本机 v1.2.1，退出码 0；Installed apps 的 `DisplayVersion` 为 `1.2.2`；`viz_config.json`（`D8FD07…`）、`lyric_offsets.json`（`1A10B1…`）、`网易云API.txt`（`661AAD…`）哈希不变；安装后立即检查 759 个 `lrc_cache` 文件全部保留（缺失 0、内容变化 0）；安装的 `Melora.exe` 与最终冻结版一致（`AECA1294F0B652DD1E1EF43CC7BE104BE9CF1B4DD838040ED116190AAD5AA11E`，8,591,107 字节）；安装版 README/CHANGELOG 为 v1.2.2，`melora_crash.log` 为 0 字节。随后启动安装版做录屏审计时，程序按既有的 `prune_cache` 策略把封面文件保留到 240 个（清理了 8 个较旧的封面；513 个歌词条目全部保留），这是 v1.2.1 已存在的缓存清理行为，不是升级删除。
+- 安装版窗口录屏审计（`_audit/window_recording_check.py installed`，**25 项全部通过**，记录在 `_audit/installed_window_recording_check.json`）：1280×720、30 fps、188 帧、6.30s、7,824,747 字节；AAC 48 kHz 立体声 6.30s、RMS 0.219、440 Hz 测试音（频带信噪比 33.08）；遮挡窗口（截图 210,000 像素）和光标未入画，4 个采样帧品红 0 / 0 / 0 / 0、HUD 亮像素 2,458 / 2,189 / 1,897 / 1,880；`WDA=0x11`；无临时文件；正常退出（0）；`--probe` 输出 `version=1.2.2`。
+- 桌面快捷方式：`C:\Users\31376\Desktop\Melora.lnk` → 安装版 `Melora.exe --gl`，图标为安装版 `assets\melora.ico`，说明已更新为 `Melora 1.2.2`；通过该快捷方式启动验证：进程路径为最新安装版、窗口正常响应、关闭干净。开始菜单快捷方式指向同一最新版。
+- CI：发布提交 `eb11178` 的 `tests` run `52970445529` 为 success；本轮文档提交也会重新跑 CI。
 ### 还没做 / 已知限制
 
 - 录屏只录 Melora 自己的窗口和歌词 HUD，不提供区域或窗口选择、摄像头、麦克风、画中画或 60 fps；固定 30 fps。窗口捕获依赖 Windows Graphics Capture（Windows 10 1903+，我在 Windows 10 22H2 实测），多屏和混合 DPI 未实测。
