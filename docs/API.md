@@ -20,13 +20,28 @@
 Melora.exe --probe current_state.json
 ```
 
-JSON 包含 `time`、`version`、`platform`、`base_dir`，以及 `smtc`（播放器会话、选择结果）和 `local.kugou`、`local.kuwo`、`local.netease`、`local.qq`（UIA / PlayerCore / `cloudmusic.dll` 只读采样）。另外有 `config`（增益、设备、低功耗、延迟、歌词源摘要）、`tokens`（只有是否已配置的布尔值）、`ui`（`--probe` 时为空对象，GUI 导出时是窗口状态）和 `extra`（例如歌词缓存文件数）。本地采样里的 `seek_seq` 是“跳转序号”：播放器进度发生正常播放无法解释的变化时递增，主程序据此立即重新对齐歌词时钟，不再等待两次轮询。调试独立版时不需要额外的控制台构建。
+JSON 包含 `time`、`version`、`platform`、`base_dir`，以及 `smtc`（播放器会话、选择结果）和 `local.kugou`、`local.kuwo`、`local.netease`、`local.qq`（UIA / PlayerCore / `cloudmusic.dll` 只读采样）。另外有 `config`（增益、设备、低功耗、延迟、歌词源、录屏分辨率与声音开关摘要）、`tokens`（只有是否已配置的布尔值）、`ui`（`--probe` 时为空对象，GUI 导出时是窗口状态）和 `extra`（例如歌词缓存文件数；GUI 导出另有 `recording` 状态）。本地采样里的 `seek_seq` 是“跳转序号”：播放器进度发生正常播放无法解释的变化时递增，主程序据此立即重新对齐歌词时钟，不再等待两次轮询。调试独立版时不需要额外的控制台构建。
 
 ### 媒体快捷键与诊断导出（v1.2.0）
 
 窗口聚焦时 `Space` 播放/暂停、小键盘 `4` / `6` 上一首/下一首；任何窗口下 `Ctrl+Alt+Space`、`Ctrl+Alt+小键盘 4` / `6` 使用同一组动作。主程序不调用播放器私有接口：`smtc_state.control(action)` 先按当前曲目、播放器和播放状态选择匹配的 SMTC 会话，再调用 `try_toggle_play_pause_async` / `try_skip_next_async` / `try_skip_previous_async`。如果系统里**没有任何 SMTC 会话**（本机网易云 3.1.45 实测如此），或者有会话但都不匹配当前曲目、且没有其它会话正在播放，就回退到 `VK_MEDIA_PLAY_PAUSE` / `VK_MEDIA_NEXT_TRACK` / `VK_MEDIA_PREV_TRACK`；匹配不到当前曲目、且另一个会话正在播放时不会猜测或发送媒体键，避免误控别的播放器。实测 QQ 后台暂停（有会话）时媒体键仍到达正在播放的网易云，QQ 保持暂停。小键盘 NumLock 关闭时，全局和窗口内都会同时识别 `VK_LEFT` / `VK_RIGHT`（或 Qt 的小键盘左右键）。
 
 设置 → 诊断 使用 `diagnostics.collect_diagnostics` 生成与 `--probe` 相同的结构，并可用 `diagnostics.save_json` 导出；`sanitize()` 会把 `art` 等字节替换为长度标记、截断过长字符串并丢弃名字含 token / password / secret 的键。令牌字段只有布尔值；歌词正文和封面不会被写入诊断文件。
+
+### 内置录屏（v1.2.1）
+
+主窗口用 `Ctrl+Alt+R`（`VK_R`，Ctrl+Alt 组合，边沿触发，75 ms 轮询）调用 `recorder.ScreenRecorder` 开始/停止；设置 → 录屏 的开始/停止按钮走同一个 `_toggle_recording()`。窗口内按 `R` 仍只重取歌词/封面，带 Ctrl+Alt 时不会触发。
+
+- **录制范围**：`recorder.monitor_for_window()` 用 `EnumDisplayMonitors` + `MonitorFromWindow` 找到 Melora 所在的显示器；按同一枚举顺序得到 `windows-capture` 从 1 开始的 `monitor_index`，并记录该显示器的物理宽高。录制的是整块屏幕，不是单个窗口。
+- **画面**：`windows-capture` 走 Windows Graphics Capture；回调只保留最新帧（最多约 40 Hz 复制一次），独立编码线程按 30 fps 取最新帧、缩放到目标分辨率（PyAV `reformat`，保持比例、宽高取偶），libx264 `ultrafast`、CRF 21、`zerolatency`、YUV420P。若编码跟不上，会丢弃错过的时隙并在停止时用最后一帧补齐到实际时长，避免视频比音频短。
+- **系统声音**：SoundCard 的 WASAPI 回环（与可视化音频捕获相同的输出设备选择；`audio_device` 为空时用默认扬声器）由独立线程录制；音频在视频时钟前先起跑，启动阶段的预卷按估算的块时间戳裁掉。每个块编码为 AAC（48 kHz 立体声，160 kbps）写入边车 MP4。
+- **保存**：停止时只把 H.264 与 AAC 两条流按 PTS 交错复制进最终 MP4（`mux_recordings`，不重新编码），临时文件名以点开头（`.<名字>.video.tmp.mp4` / `.audio.tmp.mp4` / `.mux.tmp.mp4`），成功后原子替换，失败或异常会清理。默认保存到 `%USERPROFILE%\Videos`，文件名 `Melora_YYYY-MM-DD_HH-MM-SS.mp4`，同秒重名加 `_2`；目录不存在则在首次录制前创建；可用空间低于 150 MB 时拒绝开始。
+- **配置**：`viz_config.json` 新增 `record_dir`、`record_resolution`（`source` 或目标高度字符串如 `720`）、`record_audio`。分辨率只接受 2160/1440/1080/720/480，且高于当前屏幕时按 `source` 处理；下拉框只列出低于当前屏幕高度的档位。设置更改立即保存；录制中设置页锁定。
+- **提示浮层**：`RecordingIndicator` 为置顶、鼠标穿透、不抢焦点的 `Tool` 窗口；不使用 `WA_TranslucentBackground`，而是不透明绘制 + **Win32 原生圆角窗口区域**（`CreateRoundRectRgn` + `SetWindowRgn`，按设备像素比换算），显示后调用 `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE=0x11)`。不要改回 Qt `QBitmap`/`QRegion` 蒙版：它在当前 PyQt6 下没有真正裁切这个工具窗口，窗口保持矩形并会露出默认浅色窗口底，在提示条外形成一圈方形白框（已修复并加截图/`GetWindowRgn` 防回归）。若 WDA 返回失败，主程序在开始前显示提示约 0.9s，随后隐藏浮层再开始采集，录制期间不显示。浮层定位在录制屏幕可用区域顶部居中，距可用区域顶部 18 px；内容按 `i18n` 显示中文/英文。
+- **状态机**：`idle → starting → recording → stopping → idle`；`starting`/`stopping` 期间重复按快捷键会被忽略。`_rec_watchdog` 每 300 ms 检查采集/编码是否意外结束，是则自动进入保存。录制中关闭窗口会忽略第一次关闭并先保存，保存完成后再关闭；关闭期间启动失败也会正常收尾。
+- **设置面板**：录制开始时自动隐藏（它是置顶窗口，不隐藏会被录进整屏视频），保存完成或启动失败后恢复；录制中再次手动打开设置页会入画，这是用户操作。
+- **依赖 / 冻结版打包**：`windows-capture>=2.0,<3`、`av>=19,<20`。`installer/hooks/hook-av.py` 只收集 PyAV 编译后的 `.pyd`、`__init__.py`/`about.py` 与 `av.libs` 数据，绕开 contrib 钩子分析 PyAV 的 Cython `.py` 源码时拉进来的 Cython、IPython、Matplotlib、Pandas、SQLAlchemy 等约 220 MB 无关包；`av.libs` 只作为数据保留一份（不再既 binary 又 data 导致约 90 MB 重复 DLL）。`cv2` 被排除，`recorder._load_windows_capture()` 在它缺失时安装一个只有 `imwrite` 的 stub（windows-capture 仅在 `save_as_image` 辅助函数里用到它）。冻结版 248.5 MB / 932 文件（v1.2.0 原冻结版 184.8 MB）。PyAV/FFmpeg 与 windows-capture 的许可证见 `THIRD_PARTY_NOTICES.md`。
+- **测试**：`tests/test_recorder.py` 覆盖纯函数（路径、分辨率、命名、时长格式）、H.264+AAC 合并、配置持久化和诊断摘要；真实采集/快捷键/浮层排除/白框/异常路径由 `_audit/live_recording_check.py` 实机验证（64 项）；PyInstaller 冻结版由 `_audit/frozen_recording_check.py` 验证（19 项）。
 
 ## 2. 播放器读取链路
 
@@ -269,6 +284,7 @@ lrc_cache\            歌词条目 JSON 与 covers\ 封面文件
 | Amazon Music | 9.4.0.2386 | 我已安装，播放需要登录；歌词走 LRCLIB |
 | 媒体快捷键 | v1.2.0 | 窗口内 `Space` / 小键盘 `4` / `6` 和全局 `Ctrl+Alt+Space` / `Ctrl+Alt+小键盘 4` / `6` 在真实 Melora 窗口验证；网易云 3.1.45 没有 SMTC 会话，经系统媒体键完成暂停、继续、下一首和上一首；QQ 音乐 22.22 有 SMTC 会话时直接调用会话的 toggle，从暂停恢复播放成功 |
 | 更新检查与诊断 | v1.2.0 | 自动和手动检查都从 GitHub 取到当时的 `v1.1.1` 并判定已是最新（发布前）；设置 → 诊断 面板与 JSON 导出实测通过（`_audit/live_v112_check.py` / `live_v112_diagnostics.json`） |
+| 内置录屏 | v1.2.1 | 真实窗口 + 真实 `Ctrl+Alt+R`（64 项）：1080p/30 fps 带 AAC 系统声音（7.30s，219 帧，440 Hz 测试音，`ffmpeg` 解码通过）；720p 无声 3.17s；480p 录制中关窗自动保存；异常输出目录提示且不生成文件；提示浮层 `WDA_EXCLUDEFROMCAPTURE=0x11`，1080p 录屏帧中未出现（模板差异约 40–52），屏幕上为原生圆角区域、四角与背景一致（无白框）。冻结版（19 项）：1080p/30 fps 4.64s、AAC 立体声 440 Hz、`WDA=0x11`、提示未入画（49.24–49.30）、正常退出 0，包 248.5 MB。见 `_audit/live_recording_check.json` / `frozen_recording_check.json` |
 
 ## 6. 实现参考
 

@@ -7,3 +7,8 @@ SoundCard>=0.4
 pywin32>=306
 winsdk>=1.0.0b10
 pywinauto>=0.6.9
+# Built-in recorder: Windows Graphics Capture + H.264/AAC MP4 muxing.
+# windows-capture declares opencv-python for its optional save_image helper;
+# Melora never calls it and the frozen build excludes OpenCV (see Melora.spec).
+av>=19,<20
+windows-capture>=2.0,<3

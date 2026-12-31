@@ -8,21 +8,35 @@ A Windows desktop music visualizer I built. It captures system output, reads the
 
 ![Melora demo](docs/demo.gif)
 
-[Demo video (1080p)](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.2.0/Melora-demo-1080p.mp4) · [Vertical 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.2.0/Melora-demo-vertical-1080x1920.mp4). The demo uses an original synthetic track and original cover artwork.
+[Demo video (1080p)](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.2.1/Melora-demo-1080p.mp4) · [Vertical 9:16](https://github.com/hz4922204-lgtm/Melora/releases/download/v1.2.1/Melora-demo-vertical-1080x1920.mp4). The demo uses an original synthetic track and original cover artwork.
 
 ## Current status
 
-**v1.2.0 · 2026-12-31 · Available**
+**v1.2.1 · 2026-12-31 · Available**
 
 - Platform: targets Windows 10 / 11 64-bit; I tested it on Windows 10 22H2 (Build 19045).
 - Download: [GitHub Releases](https://github.com/hz4922204-lgtm/Melora/releases/latest).
-- What I changed in this release: a new icon (dark aurora tile, glowing M, central star and particle ring) shared by the exe, installer, shortcuts, window and tray; lightweight media hotkeys (Space / numpad 4 and 6 when focused; Ctrl+Alt+Space / Ctrl+Alt+numpad 4 and 6 globally), with no persistent buttons or playlist UI; Settings → About (version, quiet automatic update check) and Settings → Diagnostics (state panel and JSON export); plus GitHub Actions tests and a release script. The lyric clock, global delay compensation and local player fallbacks from v1.1.1 are retained. The render formulas, shaders, particle counts and HUD layout stay unchanged.
+- What I changed in this release: I added built-in screen recording. `Ctrl+Alt+R` starts recording, and pressing the same hotkey again stops and saves. It records the screen containing Melora to the Videos folder on C: by default; Settings → Recording changes the output folder and resolution and can turn system audio off. The `REC` pill at the top is never included in the saved video. The new icon, lightweight media hotkeys, Settings → About/Diagnostics, GitHub Actions and release script from v1.2.0 are retained. The render formulas, shaders, particle counts and HUD layout stay unchanged.
 - Players I support: NetEase Cloud Music, QQ Music, Kugou, Kuwo, Spotify, Apple Music, Amazon Music and any other player that publishes SMTC.
-- What I have actually tested: NetEase Cloud Music 3.1.45.205680 (read-only engine clock on a build with no usable SMTC timeline; real mouse seeks while playing, pause, a seek while paused and resume were verified against a live Melora window; media hotkeys paused/resumed and changed tracks through the system media key), QQ Music 22.22 (SMTC playback and pause plus media control; window time labels also readable when minimised or hidden to the tray), Kugou 20.1.71.28046 (UIA progress slider playback and pause; still readable when minimised or hidden to the tray) and Kuwo 9.6.0.0_W1 (PlayerCore read-only position). The About/Diagnostics tabs, update checks, diagnostics export and both hotkey layers were verified in a live window; 66 offline tests.
+- What I have actually tested: NetEase Cloud Music 3.1.45.205680 (read-only engine clock on a build with no usable SMTC timeline; real mouse seeks while playing, pause, a seek while paused and resume were verified against a live Melora window; media hotkeys paused/resumed and changed tracks through the system media key), QQ Music 22.22 (SMTC playback and pause plus media control; window time labels also readable when minimised or hidden to the tray), Kugou 20.1.71.28046 (UIA progress slider playback and pause; still readable when minimised or hidden to the tray) and Kuwo 9.6.0.0_W1 (PlayerCore read-only position). The About/Diagnostics tabs, update checks, diagnostics export and both hotkey layers were verified in a live window; recording was tested in the live window, the PyInstaller frozen build and the installed build; 79 offline tests.
 - Spotify, Amazon Music and Apple Music: I installed and wired them up, but real playback requires signing in to each account; I do not have post-login playback results yet.
-- Limits I know about (v1.2.0 installer): NetEase's read-only clock depends on the signature of the tested 3.1.45.205680 build and falls back if the client changes; QQ's window-time fallback is second-resolution (SMTC still wins when its timeline is usable, and the labels also work while the window is minimised or hidden); KuGou's UIA slider stays readable while its main window is minimised or hidden to the tray, and falls back to the last position plus the monotonic clock if the window is gone or UIA is unavailable; Kuwo 9.6.0.0 writes a paused seek to PlayerCore only when playback resumes; the automatic update check needs the GitHub API and fails silently offline or when rate-limited; media hotkeys control the current player only and have no playlist browser; my builds are unsigned. I verified the display fixes on Windows 10 1920x1080; the pre-merge Windows 11 single-display check is recorded in the fix notes, I have not re-tested Windows 11 myself, and mixed-DPI multi-monitor setups are untested.
+- Limits I know about (v1.2.1 installer): NetEase's read-only clock depends on the signature of the tested 3.1.45.205680 build and falls back if the client changes; QQ's window-time fallback is second-resolution (SMTC still wins when its timeline is usable, and the labels also work while the window is minimised or hidden); KuGou's UIA slider stays readable while its main window is minimised or hidden to the tray, and falls back to the last position plus the monotonic clock if the window is gone or UIA is unavailable; Kuwo 9.6.0.0 writes a paused seek to PlayerCore only when playback resumes; the automatic update check needs the GitHub API and fails silently offline or when rate-limited; media hotkeys control the current player only and have no playlist browser; recording captures the whole screen containing Melora (pointer and other windows included) at a fixed 30 fps with no microphone or camera, and multi-monitor/mixed-DPI recording is untested; my builds are unsigned. I verified the display fixes on Windows 10 1920x1080; the pre-merge Windows 11 single-display check is recorded in the fix notes, I have not re-tested Windows 11 myself, and mixed-DPI multi-monitor setups are untested.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full change list.
+
+## v1.2.1 changes (2026-12-31)
+
+This release adds built-in screen recording on top of v1.2.0; downloads and SHA-256 hashes are on the [v1.2.1 release](https://github.com/hz4922204-lgtm/Melora/releases/tag/v1.2.1). The icon, media hotkeys, About/Updates, Diagnostics, tests and release tooling from v1.2.0 are retained.
+
+- Press `Ctrl+Alt+R` to start recording; press the same hotkey again while recording to stop and save. A “Preparing…” pill appears first, then becomes a `REC` pill with a timer once the first frame arrives; stopping shows “Saving…” and the HUD briefly reports the file name. Settings → Recording also has Start/Stop.
+- It records the whole screen containing Melora (including the mouse pointer and any other windows already on that screen), not just the Melora window. The default folder is the current user's Videos folder on C: (`%USERPROFILE%\Videos`); files are named `Melora_<date>_<time>.mp4`. The folder is created before the first recording if missing.
+- Settings → Recording changes the output folder (change, open, reset to default) and resolution. Resolution choices never upscale and keep the screen aspect ratio; on a 1920×1080 screen they are Follow screen / 720p / 480p, with Follow screen as the default. Output is 30 fps MP4 (H.264 video, AAC 48 kHz stereo system audio). System audio is recorded by default and can be turned off for a silent video.
+- The `REC` pill is a separate top-most prompt. It is excluded from Melora's own recordings through the Windows “exclude from capture” flag, so it does not appear in the saved video. Starting from Settings tucks the settings panel away so it is not recorded, then restores it after saving.
+- Closing the window while recording stops and saves first. An invalid or unwritable output folder reports the reason and leaves no partial video. Temporary files (dotfiles in the output folder) are cleaned up after saving or after a failure.
+- Verification: the offline suite grew from 66 to **79 tests**, all passing (new `tests/test_recorder.py`). A **64-check** live audit with the real window and real hotkey passed: 1080p with system audio (AAC stereo and a detectable 440 Hz test tone), 720p video-only, 480p, starting from the button, changing and resetting the output folder, an invalid output folder, closing while recording, and the prompt being absent from recorded 1080p frames (template difference about 40–52; it would be near 0 if captured). On screen the pill is now a clean rounded capsule whose corners match the surrounding desktop — the earlier square light frame came from Qt's bitmap mask not actually clipping the window; it now uses a native Win32 rounded window region, with a screenshot regression check. The audit is saved as `_audit/live_recording_check.json`.
+- Frozen build: **19/19 checks** passed on the PyInstaller `Melora.exe`: driven only by the real `Ctrl+Alt+R`, it recorded 1080p/30 fps with AAC system audio (4.64s, 139 frames, 8,545,495 bytes, 440 Hz test tone); the pill still had `WDA_EXCLUDEFROMCAPTURE=0x11` and was absent from the video (template difference 49.24–49.30); no temp files remained; closing the main window exited with code 0. The first “Preparing…” after a rebuild took about 3.8–4.4s; once the DLLs are cached it is about 1.0–1.2s. The onedir build is about 248.5 MB with one copy of FFmpeg under `av.libs`; it does not bundle OpenCV, Cython, IPython, Matplotlib, Pandas or SQLAlchemy.
+- Dependencies: `windows-capture` (Windows Graphics Capture) and `av` (PyAV/FFmpeg H.264+AAC encoding). The `opencv-python` package declared by `windows-capture` is only for its own `save_image` helper; Melora never calls it and excludes OpenCV from the frozen build. Third-party licences and source links are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- Not done yet: choosing a window/region, camera, microphone, 60 fps; live testing on multiple monitors, mixed DPI or Windows 11; prompt exclusion on Windows older than Windows 10 2004. Exclusion uses `WDA_EXCLUDEFROMCAPTURE`; on older systems the prompt is shown briefly before capture starts and is hidden during recording.
 
 ## v1.2.0 changes (2026-12-31)
 
@@ -48,6 +62,7 @@ This release ships the following changes; download links and SHA-256 hashes are 
 - Local fallbacks for players with incomplete media sessions: a read-only KuGou UI Automation clock (still readable while minimised or hidden to the tray), a version-gated Kuwo PlayerCore reader, a read-only NetEase engine-clock reader (signature scan of `cloudmusic.dll`; no writes or injection) and a QQ window-time-label fallback for builds whose SMTC timeline is missing (also readable while minimised or hidden). The local samplers detect pauses/resumes and seek jumps, and issue an explicit sequence number so the lyric clock re-anchors immediately after a seek. A playing local clock takes priority over a paused SMTC session left open in another player.
 - Settings panel: channel gains, presets, output device, low-power mode, global output-delay compensation, lyric-source switches, live source tests and token import.
 - About and Diagnostics settings tabs: version, manual/automatic update checks, a current-state panel and diagnostics JSON export.
+- Built-in screen recording: `Ctrl+Alt+R` starts/stops recording the screen containing Melora; configurable output folder and resolution, defaulting to the Videos folder on C:, Follow screen, 30 fps, H.264 + AAC system audio; the `REC` prompt is excluded from the saved video.
 - Lightweight media hotkeys: Space and numpad track controls, with no playlist or persistent media buttons.
 
 ## Requirements
@@ -55,7 +70,7 @@ This release ships the following changes; download links and SHA-256 hashes are 
 - Windows 10 or Windows 11, 64-bit.
 - I tested this on Windows 10 22H2 (Build 19045) with Python 3.12.8. The pre-merge display check also covered one Windows 11 display at 150% scaling; I have not re-tested Windows 11 myself. Melora keeps SMTC, WASAPI loopback, Qt and window-title fallbacks.
 - A working OpenGL driver. Melora shows an error screen if OpenGL cannot start.
-- Dependencies are listed in `requirements.txt`. Tested versions: PyQt6 6.11.0, numpy 2.5.3, Pillow 12.3.0, psutil 7.2.2, SoundCard 0.4.6, pywin32 312, winsdk 1.0.0b10, pywinauto 0.6.9.
+- Dependencies are listed in `requirements.txt`. Tested versions: PyQt6 6.11.0, numpy 2.5.3, Pillow 12.3.0, psutil 7.2.2, SoundCard 0.4.6, pywin32 312, winsdk 1.0.0b10, pywinauto 0.6.9, av 19.0.2, windows-capture 2.0.1.
 
 ## Install and run
 
@@ -115,12 +130,15 @@ The setting panel and HUD follow the detected language. Lyric content itself is 
 | Numpad `4` / `6` (Melora focused) | Previous / next track |
 | `Ctrl+Alt+Space` (any window) | Play / pause |
 | `Ctrl+Alt+numpad 4` / `6` (any window) | Previous / next track |
+| `Ctrl+Alt+R` (any window) | Start recording; press again while recording to stop and save. Settings → Recording also has Start/Stop |
 
 Global hotkeys keep working while the visualizer is locked. The top bar and HUD appear on mouse movement and hide again after idle.
 
 If lyrics are consistently early or late relative to what you hear, open Settings → Tuner → Lyric sync and set "Global output delay": positive values delay the lyrics, negative values advance them, range ±1000 ms, 0 turns it off. It shifts only the lyric clock, never the audio, and applies to every song. `L` now anchors the current line's start at the moment you press it, so repeated presses no longer drift ahead.
 
 Media hotkeys control the current player only: they use the player's SMTC transport controls when available. NetEase 3.1.45 exposes no SMTC session on this machine, so that case uses the system media key, and only while no other media session is actually playing (with QQ paused in the background, the media key still reached the playing NetEase), avoiding control of a different player. With NumLock off, numpad 4/6 is treated as the arrow-key equivalent. Pressing `Space` or a global combo briefly shows “Paused / Playing / Playback toggled / Previous track / Next track” in the HUD; a player that does not accept media control reports a failure instead of faking mouse clicks.
+
+Recording: press `Ctrl+Alt+R` or use Settings → Recording to start; press the same hotkey again to stop and save. It records the whole screen containing Melora (not just the Melora window), including the mouse pointer. The default folder is the Videos folder on C:; Settings → Recording changes the folder and resolution (choices never upscale and keep the aspect ratio), and system audio can be turned off. Output is 30 fps H.264 + AAC MP4. The `REC` pill at the top of the screen is excluded from the recording; starting from Settings hides the panel so it is not captured, then restores it. While recording, plain `R` (without Ctrl+Alt) still re-fetches lyrics and cover; only `Ctrl+Alt+R` starts and stops recording.
 
 ## Lyric sources
 
@@ -165,6 +183,7 @@ Melora stores these local files:
 - `lrc_cache/` — lyric and cover cache.
 - `viz_config.json` — gains, audio device, low-power mode, global output delay and lyric-source selection.
 - `lyric_offsets.json` — per-song lyric timing offsets.
+- Recording MP4s — by default `%USERPROFILE%\Videos\Melora_<date>_<time>.mp4`; change the folder in Settings → Recording. Temporary files are dotfiles in the same folder and are removed after saving or after a failure.
 - Diagnostics JSON: exported from Settings → Diagnostics to a path you choose, default name `melora_diagnostics_<time>.json`; it contains the version, state, a settings summary and cache counts, never tokens, lyric text or covers.
 
 Delete `viz_config.json` to reset settings. There is no telemetry; network access happens only when fetching lyrics, covers and catalogue data, and when checking for updates. The update check reads only the public GitHub API and sends no account data, tokens or playback content.
@@ -178,6 +197,8 @@ Delete `viz_config.json` to reset settings. There is no telemetry; network acces
 - Third-party services can change or be region-limited; no source can guarantee every track on every network.
 - The automatic update check needs the GitHub API; offline or rate-limited requests fail silently while a manual check shows the reason.
 - Media hotkeys only switch the current track; there is no playlist browser. If the player supports no SMTC transport control and another media session is actively playing, Melora does not risk a system-media-key fallback and reports that the player did not respond.
+- Screen recording: it captures the whole screen containing Melora (mouse pointer and other windows included), not a chosen window or region; fixed at 30 fps; no microphone, camera or picture-in-picture, and audio is system playback only. Multi-monitor and mixed-DPI recording are untested.
+- Prompt capture exclusion needs `WDA_EXCLUDEFROMCAPTURE` on Windows 10 2004 or newer; on older systems the prompt is shown briefly before capture starts and is hidden while recording. If system audio is unavailable, the video is still saved silently; the pill marks it “video only” and the HUD/settings explain after stopping.
 - The placeholder cover in `docs/preview.png` is still the old swirl from the previous icon (no visual assets were changed in this release).
 
 ## Project layout
@@ -191,12 +212,13 @@ smtc_state.py       SMTC session and album-art reader
 melora_version.py   app version (kept in sync with installer/Melora.iss)
 updates.py          GitHub release update check (public API, read-only)
 diagnostics.py      diagnostics snapshot, sanitising, summary and export
+recorder.py         built-in recording: WGC capture, encoding/muxing, REC pill
 palette.py          cover palette extraction
 widgets.py          top bar
 tuner.py            settings panel
 i18n.py             Chinese/English UI selection
 layer_selfcheck.py  offline synthetic checks
-tests/              display, lyric clock, player sync, updates and diagnostics tests
+tests/              display, lyric clock, player sync, updates, diagnostics and recorder tests
 启动.bat             source launcher for the OpenGL galaxy
 launch.vbs          console-free launcher used by shortcuts
 installer/          Inno Setup installer, build script and release.ps1
@@ -207,6 +229,6 @@ assets/melora.png   512px icon (About tab and docs)
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Melora's own source is MIT; see [LICENSE](LICENSE). The PyAV/FFmpeg and windows-capture components used by the recorder are covered by the licences and source links in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 This is my personal project and is not affiliated with NetEase Cloud Music, QQ Music, Kugou, Kuwo, Spotify, Apple Music or Amazon Music.

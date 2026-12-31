@@ -46,4 +46,4 @@ jobs:
         run: python native/verify_native.py
 
       - name: Byte-compile the entry points
-        run: python -m py_compile main.py tuner.py smtc_state.py player_local.py updates.py diagnostics.py melora_version.py
+        run: python -m py_compile main.py tuner.py smtc_state.py player_local.py updates.py diagnostics.py melora_version.py recorder.py installer/hooks/hook-av.py

@@ -11,6 +11,24 @@ Requirements:
 - Inno Setup 6.7.4+
 - `ChineseSimplified.isl` in Inno Setup's `Languages` folder
 
+The built-in recorder adds `av` (PyAV, including the FFmpeg DLLs under
+`av.libs`) and `windows-capture` to the build. `installer/hooks/hook-av.py`
+overrides the contrib PyAV hook: it collects the compiled `av` modules and
+`av.libs` data only, so PyInstaller does not analyze PyAV's Cython `.py`
+sources and pull in Cython, IPython, Matplotlib, Pandas, SQLAlchemy and
+their DLLs. `av.libs` is kept once as data rather than duplicated as
+binaries. `Melora.spec` also excludes OpenCV (`cv2`), which
+`windows-capture` only needs for its optional `save_as_image` helper;
+`recorder.py` installs a tiny stub when the frozen app imports
+`windows-capture`.
+
+The v1.2.1 PyInstaller onedir bundle is about 248.5 MB / 932 files (the
+v1.2.0 bundle was 184.8 MB). `installer/release.ps1 -Version 1.2.1` rebuilds
+the Inno Setup installer from it, uploads the installer, both zips and the
+existing demo videos, and appends the asset sizes/SHA-256 hashes to the
+release notes. See `THIRD_PARTY_NOTICES.md` for the FFmpeg and
+windows-capture licences.
+
 From the repository root:
 
 ```powershell
@@ -27,15 +45,15 @@ From the repository root, with a clean `main` that contains `origin/main`
 (local release commits may be ahead) and `gh` logged in:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\installer\release.ps1 -Version 1.2.0
+powershell -ExecutionPolicy Bypass -File .\installer\release.ps1 -Version 1.2.1
 ```
 
 The script checks the version/tag/working tree, reads release notes from the
-`## v1.2.0` section of `CHANGELOG.md` (or `-NotesFile`), updates
+`## v1.2.1` section of `CHANGELOG.md` (or `-NotesFile`), updates
 `melora_version.py` and `installer/Melora.iss` together, runs the offline
 tests, layer self-check and native check, builds `Melora-Setup.exe`, creates
-`Melora-v1.2.0-Windows-Standalone.zip` and the git-archive source zip,
-computes SHA-256, commits and tags `v1.2.0`, pushes `main` and the tag, and
+`Melora-v1.2.1-Windows-Standalone.zip` and the git-archive source zip,
+computes SHA-256, commits and tags `v1.2.1`, pushes `main` and the tag, and
 creates the GitHub release with the installer, both zips and any existing demo
 videos.  A `## 下载与校验` section with each asset's size and SHA-256 is
 appended to the release notes automatically.  `-BuildOnly` stops after the installer and standalone zip (nothing is
