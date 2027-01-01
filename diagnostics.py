@@ -62,7 +62,7 @@ def summarize_config(config):
                 continue
         out["gains"] = clean
     for key in ("audio_device", "low_power", "output_latency_ms",
-                "lyric_sources", "record_resolution", "record_audio"):
+                "lyric_sources"):
         if key in config:
             out[key] = sanitize(config[key])
     return out
@@ -181,15 +181,6 @@ def format_summary(payload, lang=None):
         lines.append("%s: %s %s" % (
             L("歌词缓存", "Lyric cache"), extra.get("lyric_cache_files"),
             L("个文件", "files")))
-    recording = extra.get("recording")
-    if isinstance(recording, dict):
-        lines.append("%s: %s · %s×%s · %s=%s" % (
-            L("录屏", "Recording"),
-            recording.get("state") or "?",
-            recording.get("target_w") or "?",
-            recording.get("target_h") or "?",
-            L("系统声音", "system audio"),
-            "on" if recording.get("audio") else "off"))
     tokens = payload.get("tokens") or {}
     if tokens:
         lines.append("%s: %s" % (

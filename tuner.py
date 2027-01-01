@@ -8,13 +8,12 @@ from PyQt6.QtCore import Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout,
-    QInputDialog, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton,
-    QSlider, QPlainTextEdit, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QInputDialog, QLabel, QMessageBox, QProgressBar, QPushButton, QSlider,
+    QPlainTextEdit, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 import diagnostics
 import melora_version
-import recorder
 import updates
 from i18n import tr
 
@@ -53,10 +52,7 @@ class LayerTuner(QWidget):
                  on_device, on_low_power, on_sources=None,
                  on_refresh=None, on_output_latency=None,
                  on_check_updates=None, on_diagnostics=None,
-                 on_open_data_dir=None, on_record_dir=None,
-                 on_record_resolution=None, on_record_audio=None,
-                 on_record_toggle=None, on_record_open_dir=None,
-                 on_record_default_dir=None, on_record_state=None):
+                 on_open_data_dir=None):
         super().__init__(
             None,
             Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint,
@@ -73,16 +69,6 @@ class LayerTuner(QWidget):
         self._on_check_updates = on_check_updates
         self._on_diagnostics = on_diagnostics
         self._on_open_data_dir = on_open_data_dir
-        self._on_record_dir = on_record_dir
-        self._on_record_resolution = on_record_resolution
-        self._on_record_audio = on_record_audio
-        self._on_record_toggle = on_record_toggle
-        self._on_record_open_dir = on_record_open_dir
-        self._on_record_default_dir = on_record_default_dir
-        self._on_record_state = on_record_state
-        self._updating_recording = False
-        self._rec_choice_sig = None
-        self._rec_state = {}
         self._update_url = updates.RELEASES_URL
         self._last_diag = None
         self.setWindowTitle(tr("Melora 设置", "Melora Settings"))
@@ -313,129 +299,6 @@ class LayerTuner(QWidget):
         source_layout.addStretch(1)
         tabs.addTab(source_page, tr("歌词源", "Lyrics"))
 
-        # ---------------- recording tab ----------------
-        rec_page = QWidget()
-        rec_layout = QVBoxLayout(rec_page)
-        rec_layout.setContentsMargins(10, 10, 10, 10)
-        rec_layout.setSpacing(8)
-
-        out_box = QGroupBox(tr("输出", "Output"))
-        out_layout = QVBoxLayout(out_box)
-        out_layout.setSpacing(6)
-        path_row = QHBoxLayout()
-        path_label = QLabel(tr("保存到", "Save to"))
-        path_row.addWidget(path_label)
-        self._record_dir_edit = QLineEdit()
-        self._record_dir_edit.setReadOnly(True)
-        self._record_dir_edit.setMinimumWidth(240)
-        self._record_dir_edit.setPlaceholderText(tr(
-            "默认：当前用户的“视频”文件夹", "Default: the user's Videos "
-            "folder"))
-        path_row.addWidget(self._record_dir_edit, 1)
-        self._record_choose_btn = QPushButton(tr("更改…", "Change..."))
-        self._record_choose_btn.clicked.connect(self._choose_record_dir)
-        path_row.addWidget(self._record_choose_btn)
-        out_layout.addLayout(path_row)
-        out_actions = QHBoxLayout()
-        self._record_open_btn = QPushButton(tr("打开文件夹",
-                                               "Open folder"))
-        self._record_open_btn.clicked.connect(self._open_record_dir_clicked)
-        out_actions.addWidget(self._record_open_btn)
-        self._record_default_btn = QPushButton(tr("恢复默认位置",
-                                                  "Reset to default"))
-        self._record_default_btn.clicked.connect(self._reset_record_dir_clicked)
-        out_actions.addWidget(self._record_default_btn)
-        out_actions.addStretch(1)
-        out_layout.addLayout(out_actions)
-        default_note = QLabel(tr(
-            "默认是当前用户 C 盘的“视频”文件夹；文件夹不存在时会在"
-            "首次录制前创建。文件名是 Melora_日期_时间.mp4。",
-            "The default is the current user's Videos folder on C:; it is "
-            "created before the first recording if missing. Files are named "
-            "Melora_date_time.mp4."))
-        default_note.setEnabled(False)
-        default_note.setWordWrap(True)
-        out_layout.addWidget(default_note)
-        rec_layout.addWidget(out_box)
-
-        media_box = QGroupBox(tr("画面与声音", "Picture and sound"))
-        media_layout = QGridLayout(media_box)
-        media_layout.setColumnStretch(1, 1)
-        media_layout.setHorizontalSpacing(8)
-        media_layout.setVerticalSpacing(6)
-        media_layout.addWidget(QLabel(tr("分辨率", "Resolution")), 0, 0)
-        self._record_resolution_combo = QComboBox()
-        self._record_resolution_combo.setMinimumWidth(220)
-        self._record_resolution_combo.currentIndexChanged.connect(
-            self._record_resolution_changed)
-        media_layout.addWidget(self._record_resolution_combo, 0, 1)
-        media_layout.addWidget(QLabel(tr("输出", "Output")), 1, 0)
-        self._record_output_label = QLabel("")
-        self._record_output_label.setWordWrap(True)
-        media_layout.addWidget(self._record_output_label, 1, 1)
-        media_layout.addWidget(QLabel(tr("窗口", "Window")), 2, 0)
-        self._record_screen_label = QLabel("")
-        self._record_screen_label.setWordWrap(True)
-        media_layout.addWidget(self._record_screen_label, 2, 1)
-        self._record_audio_check = QCheckBox(tr(
-            "录制系统声音（WASAPI 回环）",
-            "Record system audio (WASAPI loopback)"))
-        self._record_audio_check.setChecked(True)
-        self._record_audio_check.toggled.connect(self._record_audio_changed)
-        media_layout.addWidget(self._record_audio_check, 3, 0, 1, 2)
-        media_note = QLabel(tr(
-            "只录 Melora 自己的窗口（可视化、顶栏和歌词 HUD），不录桌面、"
-            "其它软件、鼠标指针或 REC 提示；30 fps，MP4（H.264 + AAC 系统"
-            "声音）。分辨率只列出不超过当前窗口的档位，并保持原比例。",
-            "Records only Melora's own window (visualizer, top bar and lyric "
-            "HUD); never the desktop, other applications, the mouse pointer "
-            "or the REC pill. 30 fps, MP4 (H.264 + AAC system audio). "
-            "Resolution choices never upscale and keep the window aspect "
-            "ratio."))
-        media_note.setEnabled(False)
-        media_note.setWordWrap(True)
-        media_layout.addWidget(media_note, 4, 0, 1, 2)
-        rec_layout.addWidget(media_box)
-
-        hot_box = QGroupBox(tr("快捷键与提示", "Hotkey and prompt"))
-        hot_layout = QVBoxLayout(hot_box)
-        hot_layout.setSpacing(6)
-        hot_note = QLabel(tr(
-            "Ctrl+Alt+R：开始录屏；录制中再按一次停止并保存。\n"
-            "录制时屏幕顶部会显示 REC 胶囊和计时；这个提示浮层已经从"
-            "窗口捕获中排除，不会出现在视频里。",
-            "Ctrl+Alt+R starts recording; press it again while recording "
-            "to stop and save.\nA REC pill with a timer appears at the top "
-            "of the screen; it is excluded from the recording."))
-        hot_note.setWordWrap(True)
-        hot_layout.addWidget(hot_note)
-        rec_row = QHBoxLayout()
-        self._record_toggle_btn = QPushButton(tr("开始录屏",
-                                                 "Start recording"))
-        self._record_toggle_btn.clicked.connect(self._record_toggle_clicked)
-        rec_row.addWidget(self._record_toggle_btn)
-        self._record_status_label = QLabel(tr("未在录制", "Not recording"))
-        self._record_status_label.setWordWrap(True)
-        rec_row.addWidget(self._record_status_label, 1)
-        hot_layout.addLayout(rec_row)
-        hot_note2 = QLabel(tr(
-            "开始后先显示“准备中…”，收到第一帧后变成 REC 和计时；停止时"
-            "先显示“保存中…”，保存完成后 HUD 会短暂提示文件名。"
-            "从设置里开始录制时面板会自动收起，停止并保存后会回来。"
-            "录制中设置不可更改，改动会在下一次录制生效。",
-            "The prompt first shows Preparing..., then REC and the timer "
-            "once the first frame arrives. Stopping shows Saving... and the "
-            "HUD briefly reports the file name. Starting from Settings "
-            "tucks the panel away and brings it back after saving. Settings "
-            "are locked while recording; changes apply to the next "
-            "recording."))
-        hot_note2.setEnabled(False)
-        hot_note2.setWordWrap(True)
-        hot_layout.addWidget(hot_note2)
-        rec_layout.addWidget(hot_box)
-        rec_layout.addStretch(1)
-        tabs.addTab(rec_page, tr("录屏", "Recording"))
-
         # ---------------- about tab ----------------
         about_page = QWidget()
         about_layout = QVBoxLayout(about_page)
@@ -524,14 +387,11 @@ class LayerTuner(QWidget):
             "窗口聚焦时：空格 播放/暂停，小键盘 4 上一首，小键盘 6 下一首。\n"
             "任何窗口下：Ctrl+Alt+空格 播放/暂停，"
             "Ctrl+Alt+小键盘 4/6 上一首/下一首。\n"
-            "录屏：Ctrl+Alt+R 开始，录制中再按一次停止并保存。\n"
             "只控制当前播放器，不提供歌单或常驻按钮。",
             "When Melora is focused: Space play/pause, numpad 4 previous, "
             "numpad 6 next.\nAnywhere: Ctrl+Alt+Space play/pause, "
-            "Ctrl+Alt+numpad 4/6 previous/next.\nScreen recording: "
-            "Ctrl+Alt+R starts; press again while recording to stop and "
-            "save.\nControls the current player only; no playlist or "
-            "persistent buttons."))
+            "Ctrl+Alt+numpad 4/6 previous/next.\nControls the current player "
+            "only; no playlist or persistent buttons."))
         shortcut_note.setWordWrap(True)
         shortcut_layout.addWidget(shortcut_note)
         about_layout.addWidget(shortcut_box)
@@ -624,9 +484,7 @@ class LayerTuner(QWidget):
         if index == 1 and not self._auto_probed:
             self._auto_probed = True
             QTimer.singleShot(200, self._run_source_probe)
-        elif index == 2:
-            self._refresh_recording()
-        elif index == 4:
+        elif index == 3:
             self._refresh_diagnostics()
 
     def _sources_changed(self):
@@ -801,14 +659,6 @@ class LayerTuner(QWidget):
                    f"FPS {fps:5.1f}   frame {ms:5.1f} ms"))
         except Exception:
             pass
-        try:
-            if self._tabs.currentIndex() == 2:
-                self._rec_refresh_tick = getattr(
-                    self, "_rec_refresh_tick", 0) + 1
-                if self._rec_refresh_tick % 4 == 0:
-                    self._refresh_recording()
-        except Exception:
-            pass
 
     # ---------------- gains/presets ----------------
     def _gain_changed(self, key, value):
@@ -889,206 +739,6 @@ class LayerTuner(QWidget):
              else tr("有项目未通过\n", "Some checks failed\n")) + summary)
         self._hint.setText(tr("自检完成，当前设置未改动。",
                               "Self-check complete; settings unchanged."))
-
-    # ---------------- recording settings ----------------
-    def _choose_record_dir(self):
-        current = str((self._rec_state or {}).get("dir") or "")
-        start = current if current and os.path.isdir(current) else os.path.expanduser("~")
-        path = QFileDialog.getExistingDirectory(
-            self, tr("选择录屏输出文件夹", "Choose recording folder"), start)
-        if not path:
-            return
-        if callable(self._on_record_dir):
-            try:
-                self._on_record_dir(path)
-            except Exception as exc:
-                self._hint.setText(
-                    tr("无法保存输出位置：", "Could not save the output "
-                       "folder: ") + f"{type(exc).__name__}: {exc}")
-                return
-        self._refresh_recording()
-        self._hint.setText(tr("录屏输出位置已更新。",
-                              "Recording output folder updated."))
-
-    def _open_record_dir_clicked(self):
-        if callable(self._on_record_open_dir):
-            try:
-                self._on_record_open_dir()
-            except Exception as exc:
-                self._hint.setText(
-                    tr("无法打开输出文件夹：", "Could not open the output "
-                       "folder: ") + str(exc))
-
-    def _reset_record_dir_clicked(self):
-        if callable(self._on_record_default_dir):
-            try:
-                self._on_record_default_dir()
-            except Exception as exc:
-                self._hint.setText(
-                    tr("无法恢复默认位置：", "Could not reset the output "
-                       "folder: ") + str(exc))
-                return
-        self._refresh_recording()
-        self._hint.setText(tr("已恢复默认录屏输出位置（C 盘“视频”文件夹）。",
-                              "Recording folder reset to the default "
-                              "(Videos on C:)."))
-
-    def _record_resolution_changed(self, _index):
-        if self._updating_recording:
-            return
-        value = self._record_resolution_combo.currentData()
-        if value is None:
-            return
-        if callable(self._on_record_resolution):
-            try:
-                self._on_record_resolution(str(value))
-            except Exception as exc:
-                self._hint.setText(
-                    tr("无法保存分辨率：", "Could not save the resolution: ")
-                    + str(exc))
-                return
-        self._refresh_recording()
-
-    def _record_audio_changed(self, checked):
-        if self._updating_recording:
-            return
-        if callable(self._on_record_audio):
-            try:
-                self._on_record_audio(bool(checked))
-            except Exception as exc:
-                self._hint.setText(
-                    tr("无法保存声音设置：", "Could not save the audio "
-                       "setting: ") + str(exc))
-                return
-        self._refresh_recording()
-
-    def _record_toggle_clicked(self):
-        if callable(self._on_record_toggle):
-            try:
-                self._on_record_toggle()
-            except Exception as exc:
-                self._hint.setText(
-                    tr("录屏操作失败：", "Recording action failed: ")
-                    + str(exc))
-        self._refresh_recording()
-
-    def refresh_recording(self):
-        """Main calls this after a state change so the tab updates at once."""
-        self._refresh_recording()
-
-    def _refresh_recording(self, force=False):
-        if not callable(self._on_record_state):
-            return
-        try:
-            state = self._on_record_state() or {}
-        except Exception:
-            return
-        if not isinstance(state, dict):
-            return
-        self._rec_state = state
-        state_name = str(state.get("state") or "idle")
-        try:
-            screen_w = int(state.get("source_w")
-                           or state.get("window_w") or 0)
-            screen_h = int(state.get("source_h")
-                           or state.get("window_h") or 0)
-            target_w = int(state.get("target_w") or 0)
-            target_h = int(state.get("target_h") or 0)
-        except (TypeError, ValueError):
-            screen_w = screen_h = target_w = target_h = 0
-        directory = str(state.get("dir") or "")
-        self._updating_recording = True
-        try:
-            self._record_dir_edit.setText(directory)
-            self._record_dir_edit.setToolTip(directory)
-            self._record_audio_check.setChecked(bool(state.get("audio")))
-            choices = recorder.resolution_choices(screen_w, screen_h)
-            signature = tuple(choices)
-            if force or signature != self._rec_choice_sig:
-                self._record_resolution_combo.blockSignals(True)
-                self._record_resolution_combo.clear()
-                for value, label in choices:
-                    self._record_resolution_combo.addItem(label, value)
-                self._record_resolution_combo.blockSignals(False)
-                self._rec_choice_sig = signature
-            current = str(state.get("resolution") or "source")
-            index = self._record_resolution_combo.findData(current)
-            if index < 0:
-                index = 0
-            self._record_resolution_combo.blockSignals(True)
-            self._record_resolution_combo.setCurrentIndex(index)
-            self._record_resolution_combo.blockSignals(False)
-
-            include_audio = bool(state.get("audio"))
-            audio_ok = bool(state.get("audio_ok"))
-            audio_requested = bool(state.get("audio_requested"))
-            output = str(state.get("output") or "")
-            if state_name in ("recording", "stopping") and output:
-                self._record_output_label.setText(
-                    tr(f"正在写入：{output}", f"Writing to: {output}"))
-            else:
-                if include_audio:
-                    audio_text = tr("H.264 + AAC（系统声音）",
-                                    "H.264 + AAC (system audio)")
-                else:
-                    audio_text = tr("H.264（不录系统声音）",
-                                    "H.264 (no system audio)")
-                self._record_output_label.setText(
-                    tr(f"{target_w}×{target_h} · {recorder.FPS} fps · "
-                       f"{audio_text}",
-                       f"{target_w}×{target_h} · {recorder.FPS} fps · "
-                       f"{audio_text}"))
-            screen_name = str(state.get("source_label") or "")
-            if not screen_name:
-                screen_name = tr("Melora 窗口", "Melora window")
-            self._record_screen_label.setText(
-                f"{screen_name} · {screen_w}×{screen_h}")
-
-            locked = state_name != "idle"
-            for widget in (
-                    self._record_dir_edit, self._record_choose_btn,
-                    self._record_default_btn, self._record_open_btn,
-                    self._record_resolution_combo,
-                    self._record_audio_check):
-                widget.setEnabled(not locked)
-
-            if state_name == "idle":
-                status = tr("未在录制", "Not recording")
-                error = str(state.get("last_error") or "").strip()
-                if error:
-                    status += tr(" · 上次录屏：", " · Last recording: ") + error
-                self._record_status_label.setText(status)
-                self._record_toggle_btn.setText(tr("开始录屏",
-                                                   "Start recording"))
-                self._record_toggle_btn.setEnabled(True)
-                self._record_toggle_btn.setToolTip("Ctrl+Alt+R")
-            elif state_name == "starting":
-                self._record_status_label.setText(tr(
-                    "准备中… 正在打开屏幕捕获和系统声音。",
-                    "Preparing... opening screen capture and system audio."))
-                self._record_toggle_btn.setText(tr("准备中…", "Preparing..."))
-                self._record_toggle_btn.setEnabled(False)
-            elif state_name == "recording":
-                elapsed = recorder.format_duration(state.get("elapsed") or 0)
-                status = tr(f"正在录制 · {elapsed} · {target_w}×{target_h}",
-                            f"Recording · {elapsed} · {target_w}×{target_h}")
-                if audio_requested and not audio_ok:
-                    status += tr("\n系统声音不可用，仅录制画面。",
-                                 "\nSystem audio is unavailable; video only.")
-                self._record_status_label.setText(status)
-                self._record_toggle_btn.setText(tr(
-                    "停止并保存（Ctrl+Alt+R）",
-                    "Stop and save (Ctrl+Alt+R)"))
-                self._record_toggle_btn.setEnabled(True)
-                self._record_toggle_btn.setToolTip("Ctrl+Alt+R")
-            else:
-                self._record_status_label.setText(tr(
-                    "保存中… 正在合并画面与系统声音。",
-                    "Saving... merging video and system audio."))
-                self._record_toggle_btn.setText(tr("保存中…", "Saving..."))
-                self._record_toggle_btn.setEnabled(False)
-        finally:
-            self._updating_recording = False
 
     # ---------------- about / updates / diagnostics ----------------
     def _open_url(self, url):

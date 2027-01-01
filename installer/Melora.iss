@@ -1,4 +1,4 @@
-; Melora installer for Inno Setup 6.7.4+
+﻿; Melora installer for Inno Setup 6.7.4+
 ; Build from the repository root with installer\build_installer.ps1.
 
 #define AppName "Melora"

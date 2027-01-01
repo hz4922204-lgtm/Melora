@@ -1,5 +1,36 @@
 # 更新记录
 
+## v1.2.4 — 2027-01-01
+
+**我的当前状态：v1.2.4 可用。我在 Windows 10 22H2（Build 19045）64 位上验证过；没有做代码签名；Windows 11、多屏混合 DPI 仍未实测。**
+
+这一版按你的选择**移除内置录屏**，回到 v1.2.0 的稳定功能集，并保留 v1.2.2 的封面/HUD 歌手对齐修复。v1.2.1–v1.2.3 的录屏版本撤回；下面这些版本的录屏说明只作历史记录。
+
+### 为什么移除录屏
+
+- v1.2.2：编码线程只能产出 20–25 fps，却按 30 fps 时间轴播放，星环慢放，停止时又会冻结 1–3 秒。
+- v1.2.3：改成真实时间戳、跳时隙后，我检查了你实际录出的 `C:\Users\31376\Videos\Melora_2026-12-31_22-27-34.mp4`：1920×1080、19 分 05 秒、21,051 帧、**18.38 fps 的变帧率（VFR）**，**完全没有音轨**。默认的“电影和电视”把这种 VFR 文件按 30 fps 播放，所以约快 1.6 倍（30 / 18.38）；文件里没有音频流，所以没有声音。我另外录了 13 秒全屏 1080p + 音频的短片，音频正常（`audio_ok=True`），说明音频丢失不是每次必现；这让我无法可靠定位和保证修好。
+- 结论：自研录屏链路在真实的长时全屏录制里仍不可靠。与其再发一个可能坏掉的录屏版本，我直接删除内置录屏；以后需要录屏，用 OBS Studio、Xbox Game Bar 等成熟工具。
+
+### 这一版改了什么
+
+- 删除：`recorder.py`、`tests/test_recorder.py`、设置 → 录屏 页签、`Ctrl+Alt+R` 开始/停止录屏、`REC` 提示浮层、录制中的 HUD 合成与录制覆盖逻辑、`record_dir` / `record_resolution` / `record_audio` 的读写与诊断字段、`av` 与 `windows-capture` 依赖、`installer/hooks/hook-av.py`、安装器/CI/文档里的录屏内容。
+- 恢复：`main.py`、`tuner.py`、`diagnostics.py`、`Melora.spec`、`requirements.txt`、`installer/Melora.iss`、`.github/workflows/tests.yml`、`THIRD_PARTY_NOTICES.md` 回到 v1.2.0 的录屏前版本；并在此基础上重新应用 v1.2.2 的封面/HUD 对齐修复。
+- 保留：封面只来自播放器的 SMTC 缩略图或当前播放器对应的曲库（网易云/QQ/酷狗/酷我），按曲库分别缓存；HUD 的标题和歌手以播放器为准，歌词源只补空缺。v1.2.0 的 M 轨道图标、轻量媒体快捷键、设置 → 关于/更新、设置 → 诊断、逐曲/全局歌词延迟、各播放器只读本地时钟、GitHub Actions 和发布脚本全部保留。画面公式、着色器、粒子数量和 HUD 布局没有改。
+- 代码、设置页和依赖里不再有任何录屏入口；已有的 `viz_config.json` 中残留的 `record_*` 键会被旧版配置读取逻辑忽略，不影响使用。
+
+### 验证（2027-01-01）
+
+- 离线测试：`python -m unittest discover -s tests` **75 项全部通过**（v1.2.0 的 66 项 + `tests/test_cover_alignment.py` 9 项）；`pyflakes` 无输出；`py_compile`、`layer_selfcheck.py` 6/6、`native/verify_native.py` 通过。
+- 录屏清理检查：`recorder.py`、`tests/test_recorder.py`、`installer/hooks/hook-av.py` 已删除；`main.py` / `tuner.py` / `diagnostics.py` / `requirements.txt` / `Melora.spec` / CI 中都没有 `recorder`、`record_*`、`Ctrl+Alt+R`、`REC`、`av`、`windows-capture` 引用；源代码窗口能正常启动、渲染当前歌曲并干净退出。
+- 封面对齐：9 项离线测试通过；此前对网易云 / QQ / 酷狗真实响应的验证结果保留（《Splendid Radiance》三套 41,167 / 6,436 / 8,352 字节，互不相同）；真实网易云会话的 `cover_source` 与 HUD 歌手对齐逻辑重新应用在 v1.2.0 的 `main.py` 上。
+
+### 还没做 / 已知限制
+
+- 没有内置录屏；需要录视频请用 OBS Studio、Xbox Game Bar 或其他专门的录制工具。
+- 封面只来自播放器的 SMTC 缩略图或当前播放器对应的曲库；Spotify、Apple Music、Amazon Music 等没有对应曲库映射，没有缩略图时显示占位封面。
+- 网易云只读时钟依赖 3.1.45.205680、QQ 窗口时间标签为秒级、酷我暂停拖动在恢复时生效、多屏/Windows 11 未实测、构建未签名等限制与 v1.2.0 相同。
+
 ## v1.2.3 — 2026-12-31
 
 **我的当前状态：v1.2.3 可用。我在 Windows 10 22H2（Build 19045）64 位上验证过；没有做代码签名；Windows 11、多屏混合 DPI 仍未实测。**

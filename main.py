@@ -30,7 +30,6 @@ import audio
 import diagnostics
 import i18n
 import lattice
-import recorder
 import updates
 import widgets
 from i18n import tr
@@ -50,13 +49,6 @@ def _song_key(title, artist):
 
 
 _OUTPUT_LATENCY_LIMIT_MS = 1000.0
-
-
-def _short_text(value, limit=78):
-    text = " ".join(str(value or "").split())
-    if len(text) <= limit:
-        return text
-    return text[:max(1, limit - 1)] + "…"
 
 
 def _clamp_output_latency_ms(value):
@@ -291,10 +283,6 @@ class VizWindow(QMainWindow):
         self._low_power_last_tick = 0.0
         self._lyric_sources = ["netease", "kugou", "kuwo", "qq",
                                "lrclib", "spotify", "apple", "amazon"]
-        # Built-in recorder settings (persisted with the rest of the config).
-        self._record_dir = recorder.default_output_dir()
-        self._record_resolution = "source"
-        self._record_audio = True
         try:
             if os.path.exists(self._config_path):
                 cfg = json.load(open(self._config_path, encoding="utf-8"))
@@ -313,15 +301,6 @@ class VizWindow(QMainWindow):
                     src = cfg.get("lyric_sources")
                     if isinstance(src, list):
                         self._lyric_sources = [str(x) for x in src]
-                    if "record_dir" in cfg:
-                        self._record_dir = recorder.normalize_output_dir(
-                            cfg.get("record_dir"))
-                    if "record_resolution" in cfg:
-                        self._record_resolution = (
-                            recorder.normalize_resolution(
-                                cfg.get("record_resolution")))
-                    if "record_audio" in cfg:
-                        self._record_audio = bool(cfg.get("record_audio"))
         except Exception:
             pass
         try:
@@ -474,29 +453,6 @@ class VizWindow(QMainWindow):
         self._update_timer.timeout.connect(
             lambda: self._check_for_updates(False))
         self._update_timer.start(6000)
-        # Recording state lives on the GUI thread; the capture/encode threads
-        # and the sidecar mux are owned by recorder.ScreenRecorder.
-        self._rec_state = "idle"
-        self._recorder = None
-        self._rec_indicator = None
-        self._rec_excluded = False
-        self._rec_output_path = ""
-        self._rec_message = ""
-        self._rec_audio_ok = False
-        self._rec_audio_requested = True
-        self._rec_screen = None
-        self._rec_tuner_was_visible = False
-        self._rec_last_result = {}
-        self._close_after_record = False
-        self._rec_watch_timer = QTimer(self)
-        self._rec_watch_timer.timeout.connect(self._rec_watchdog)
-        self._rec_watch_timer.start(300)
-        # The lyric HUD is a separate transparent window, so it is rendered
-        # to an image on the GUI thread and handed to the encoder while the
-        # recorder captures only Melora's main window.
-        self._rec_overlay_timer = QTimer(self)
-        self._rec_overlay_timer.setInterval(33)
-        self._rec_overlay_timer.timeout.connect(self._push_rec_overlay)
 
     # ---------------- safety: global rescue keys + tray + no topmost ----
     def _setup_safety(self):
@@ -589,7 +545,6 @@ class VizWindow(QMainWindow):
            Ctrl+Alt+L = toggle click-through, Ctrl+Alt+Q = quit,
            Ctrl+Alt+G = tuner panel, Ctrl+Alt+Y = next lyric version,
            Ctrl+Alt+Space = play/pause, Ctrl+Alt+numpad 4/6 = prev/next,
-           Ctrl+Alt+R = start/stop screen recording,
            Esc = leave fullscreen and unlock when the app is locked/overlaid.
         """
         if os.name != "nt":
@@ -606,7 +561,6 @@ class VizWindow(QMainWindow):
             combo_q = ctrl and alt and down(0x51)
             combo_g = ctrl and alt and down(0x47)
             combo_y = ctrl and alt and down(0x59)
-            combo_r = ctrl and alt and down(0x52)
             combo_space = ctrl and alt and down(0x20)
             # With NumLock off the numpad 4/6 keys report as Left/Right.
             numlock_off = not (u.GetKeyState(0x90) & 1)
@@ -624,8 +578,6 @@ class VizWindow(QMainWindow):
                 self._toggle_tuner()
             if combo_y and not prev.get("y"):
                 self._cycle_lyric_variant()
-            if combo_r and not prev.get("r"):
-                self._toggle_recording()
             if combo_space and not prev.get("space"):
                 self._media_action("toggle")
             if combo_prev and not prev.get("prev"):
@@ -642,7 +594,6 @@ class VizWindow(QMainWindow):
             prev["q"] = combo_q
             prev["g"] = combo_g
             prev["y"] = combo_y
-            prev["r"] = combo_r
             prev["space"] = combo_space
             prev["prev"] = combo_prev
             prev["next"] = combo_next
@@ -844,20 +795,6 @@ class VizWindow(QMainWindow):
                 extra["icon_bytes"] = os.path.getsize(self._icon_path)
         except Exception:
             pass
-        try:
-            rec = self._recording_ui_state()
-            extra["recording"] = {
-                "state": rec.get("state"),
-                "dir": rec.get("dir"),
-                "resolution": rec.get("resolution"),
-                "target_w": rec.get("target_w"),
-                "target_h": rec.get("target_h"),
-                "audio": rec.get("audio"),
-                "audio_ok": rec.get("audio_ok"),
-                "output": rec.get("output"),
-            }
-        except Exception:
-            pass
         return diagnostics.collect_diagnostics(
             APP_VERSION, _base_dir(), smtc=smtc, local=local, ui=ui,
             config=config, tokens=tokens, extra=extra)
@@ -867,406 +804,6 @@ class VizWindow(QMainWindow):
             os.startfile(_base_dir())
         except Exception:
             pass
-
-    # ---------------- built-in screen recording -----------------------------
-    def _screen_for_monitor(self, monitor):
-        try:
-            device = str((monitor or {}).get("device") or "")
-            for screen in QApplication.screens():
-                if device and screen.name().lower() == device.lower():
-                    return screen
-            if self.isVisible():
-                screen = QApplication.screenAt(self.frameGeometry().center())
-                if screen is not None:
-                    return screen
-            return QApplication.primaryScreen()
-        except Exception:
-            return None
-
-    def _get_rec_indicator(self):
-        if self._rec_indicator is None:
-            self._rec_indicator = recorder.RecordingIndicator()
-        return self._rec_indicator
-
-    def _recording_ui_state(self):
-        """Snapshot used by Settings → Recording and diagnostics."""
-        try:
-            # The recorder captures Melora's own window, so its physical
-            # (device-pixel) size drives the source frame and resolution
-            # choices, not the monitor.
-            dpr = float(self.devicePixelRatioF() or 1.0)
-            window_w = max(2, int(round(self.width() * dpr)))
-            window_h = max(2, int(round(self.height() * dpr)))
-        except Exception:
-            window_w, window_h = 1280, 720
-        active = (self._recorder
-                  if self._rec_state in ("starting", "recording", "stopping")
-                  else None)
-        if active is not None:
-            src_w, src_h = active.source_size or (window_w, window_h)
-            target_w, target_h = active.target_size or recorder.target_size(
-                src_w, src_h, active.resolution)
-            resolution = active.resolution
-            directory = active.output_dir
-            include_audio = active.include_audio
-            output = active.final_path
-            audio_ok = bool(active.audio_ok)
-            elapsed = (active.elapsed()
-                       if self._rec_state in ("recording", "stopping") else 0.0)
-        else:
-            resolution = recorder.effective_resolution(
-                self._record_resolution, window_h)
-            target_w, target_h = recorder.target_size(
-                window_w, window_h, resolution)
-            directory = self._record_dir
-            include_audio = bool(self._record_audio)
-            output = ""
-            audio_ok = False
-            elapsed = 0.0
-        return {
-            "state": self._rec_state,
-            "dir": directory,
-            "default_dir": recorder.default_output_dir(),
-            "resolution": resolution,
-            "configured_resolution": self._record_resolution,
-            "target_w": int(target_w),
-            "target_h": int(target_h),
-            "audio": include_audio,
-            "audio_ok": audio_ok,
-            "audio_requested": include_audio if active is None else bool(
-                active.include_audio),
-            "source_w": int(src_w) if active is not None else int(window_w),
-            "source_h": int(src_h) if active is not None else int(window_h),
-            "source_label": tr("Melora 窗口", "Melora window"),
-            "window_w": int(window_w),
-            "window_h": int(window_h),
-            "output": output,
-            "elapsed": max(0.0, float(elapsed)),
-            "last_error": self._rec_message,
-        }
-
-    def _notify_rec_ui(self):
-        if self._tuner is None:
-            return
-        refresh = getattr(self._tuner, "refresh_recording", None)
-        if callable(refresh):
-            try:
-                refresh()
-            except Exception:
-                pass
-
-    def _apply_record_dir(self, value):
-        self._record_dir = recorder.normalize_output_dir(value)
-        self._rec_message = ""
-        self._save_config()
-        return self._record_dir
-
-    def _apply_record_resolution(self, value):
-        self._record_resolution = recorder.normalize_resolution(value)
-        self._rec_message = ""
-        self._save_config()
-
-    def _apply_record_audio(self, value):
-        self._record_audio = bool(value)
-        self._rec_message = ""
-        self._save_config()
-
-    def _reset_record_dir(self):
-        self._record_dir = recorder.default_output_dir()
-        self._rec_message = ""
-        self._save_config()
-        return self._record_dir
-
-    def _open_record_dir(self):
-        try:
-            os.makedirs(self._record_dir, exist_ok=True)
-            os.startfile(self._record_dir)
-        except Exception as exc:
-            self._set_temp_hint(
-                tr("无法打开输出文件夹：", "Could not open the output folder: ")
-                + _short_text(exc), 5.0)
-
-    def _toggle_recording(self):
-        """Ctrl+Alt+R: idle starts, recording stops and saves."""
-        if self._rec_state == "idle":
-            self._start_recording()
-        elif self._rec_state == "recording":
-            self._stop_recording()
-        # starting/stopping: ignore the repeated press instead of queuing a
-        # second start or cutting off the save.
-
-    def _start_recording(self):
-        if self._rec_state != "idle":
-            return
-        self._rec_state = "starting"
-        self._rec_message = ""
-        self._rec_audio_ok = False
-        self._rec_audio_requested = bool(self._record_audio)
-        self._rec_output_path = ""
-        self._rec_last_result = {}
-        try:
-            hwnd = int(self.winId())
-            monitor = (recorder.monitor_for_window(hwnd)
-                       or recorder.default_monitor())
-            screen = self._screen_for_monitor(monitor)
-            self._rec_screen = screen
-            self._recorder = recorder.ScreenRecorder(
-                self._record_dir, self._record_resolution,
-                self._record_audio, hwnd=hwnd, monitor=monitor,
-                audio_device=self._audio_device_pref)
-        except Exception as exc:
-            self._recorder = None
-            self._rec_state = "idle"
-            self._rec_message = _short_text(exc)
-            self._set_temp_hint(
-                tr("无法开始录屏：", "Could not start recording: ")
-                + self._rec_message, 6.0)
-            self._notify_rec_ui()
-            return
-
-        self._rec_excluded = False
-        try:
-            indicator = self._get_rec_indicator()
-            indicator.show_prepare(screen)
-            self._rec_excluded = bool(indicator.capture_excluded)
-        except Exception as exc:
-            self._rec_message = _short_text(exc)
-            try:
-                self._recorder._cleanup_after_failure()
-            except Exception:
-                pass
-            self._recorder = None
-            self._rec_state = "idle"
-            self._set_temp_hint(
-                tr("无法显示录屏提示，未开始录制：",
-                   "Could not show the REC indicator; not recording: ")
-                + self._rec_message, 6.0)
-            self._notify_rec_ui()
-            return
-        self._notify_rec_ui()
-        # Window capture never includes the separate REC window; the display
-        # affinity flag is only a second line of defence for screen captures.
-        QTimer.singleShot(180, self._begin_recording_worker)
-
-    def _abort_recording_start(self):
-        """Closing the window while the prompt is still showing."""
-        try:
-            if self._recorder is not None:
-                self._recorder._cleanup_after_failure()
-        except Exception:
-            pass
-        self._recorder = None
-        self._rec_state = "idle"
-        self._rec_overlay_timer.stop()
-        if self._rec_indicator is not None:
-            try:
-                self._rec_indicator.hide_indicator()
-            except Exception:
-                pass
-        self._notify_rec_ui()
-        if self._close_after_record:
-            self._close_after_record = False
-            QTimer.singleShot(0, self.close)
-
-    def _begin_recording_worker(self):
-        if self._rec_state != "starting" or self._recorder is None:
-            return
-        if self._close_after_record:
-            self._abort_recording_start()
-            return
-        # The settings panel is a top-most window; leaving it open would put
-        # it into a full-screen recording.  Tuck it away and bring it back
-        # after the save (or after a failed start).
-        self._rec_tuner_was_visible = bool(
-            self._tuner is not None and self._tuner.isVisible())
-        if self._rec_tuner_was_visible:
-            try:
-                self._tuner.hide()
-            except Exception:
-                pass
-        rec = self._recorder
-
-        def work():
-            try:
-                return {"ok": True, "info": rec.start()}
-            except Exception as exc:
-                return {"ok": False, "error": _short_text(exc)}
-
-        self._bg_call(work, self._on_recorder_started)
-
-    def _on_recorder_started(self, result):
-        if self._rec_state != "starting":
-            return
-        indicator = self._rec_indicator
-        if not isinstance(result, dict) or not result.get("ok"):
-            error = ""
-            if isinstance(result, dict):
-                error = str(result.get("error") or "")
-            else:
-                error = _short_text(result)
-            self._rec_state = "idle"
-            self._recorder = None
-            self._rec_message = error or tr("录屏启动失败",
-                                            "Could not start recording")
-            self._rec_last_result = {}
-            if indicator is not None:
-                try:
-                    indicator.hide_indicator()
-                except Exception:
-                    pass
-            self._set_temp_hint(
-                tr("无法开始录屏：", "Could not start recording: ")
-                + _short_text(self._rec_message, 70), 7.0)
-            self._rec_overlay_timer.stop()
-            self._restore_tuner_after_recording()
-            self._notify_rec_ui()
-            if self._close_after_record:
-                self._close_after_record = False
-                QTimer.singleShot(0, self.close)
-            return
-        info = result.get("info") or {}
-        self._rec_last_result = dict(info)
-        self._rec_state = "recording"
-        self._rec_output_path = str(info.get("path") or "")
-        self._rec_audio_ok = bool(info.get("audio"))
-        self._rec_audio_requested = bool(info.get("audio_requested"))
-        self._rec_message = ""
-        if indicator is not None:
-            try:
-                indicator.show_recording(
-                    info.get("started_monotonic"), audio_ok=self._rec_audio_ok,
-                    audio_requested=self._rec_audio_requested,
-                    screen=self._rec_screen)
-            except Exception:
-                pass
-        self._push_rec_overlay()
-        if self._rec_overlay_timer is not None:
-            self._rec_overlay_timer.start()
-        self._notify_rec_ui()
-        if self._close_after_record:
-            self._stop_recording()
-
-    def _stop_recording(self):
-        if self._rec_state != "recording" or self._recorder is None:
-            return
-        self._rec_state = "stopping"
-        rec = self._recorder
-        if self._rec_overlay_timer is not None:
-            self._rec_overlay_timer.stop()
-        if self._rec_indicator is not None:
-            try:
-                self._rec_indicator.set_saving(rec.elapsed())
-            except Exception:
-                pass
-        self._notify_rec_ui()
-
-        def work():
-            try:
-                return {"ok": True, "info": rec.stop()}
-            except Exception as exc:
-                return {"ok": False, "error": _short_text(exc)}
-
-        self._bg_call(work, self._on_recorder_stopped)
-
-    def _on_recorder_stopped(self, result):
-        self._rec_state = "idle"
-        self._recorder = None
-        if self._rec_overlay_timer is not None:
-            self._rec_overlay_timer.stop()
-        if self._rec_indicator is not None:
-            try:
-                self._rec_indicator.hide_indicator()
-            except Exception:
-                pass
-        if not isinstance(result, dict) or not result.get("ok"):
-            self._rec_last_result = {}
-            error = (str(result.get("error") or "")
-                     if isinstance(result, dict) else _short_text(result))
-            self._rec_message = error or tr("录屏保存失败",
-                                            "Could not save the recording")
-            self._set_temp_hint(
-                tr("录屏保存失败：", "Could not save recording: ")
-                + _short_text(self._rec_message, 70), 7.0)
-        else:
-            info = result.get("info") or {}
-            self._rec_last_result = dict(info)
-            path = str(info.get("path") or "")
-            self._rec_output_path = path
-            warnings = [str(w) for w in (info.get("warnings") or [])]
-            self._rec_message = "; ".join(warnings)
-            name = os.path.basename(path) if path else tr(
-                "未命名文件", "unnamed file")
-            silent = any(("无声" in w or "silent" in w.lower())
-                         for w in warnings)
-            if silent:
-                text = tr("录屏已保存（无声）：", "Recording saved (silent): ")
-            else:
-                text = tr("录屏已保存：", "Recording saved: ")
-            self._set_temp_hint(text + name, 6.0)
-        self._notify_rec_ui()
-        self._restore_tuner_after_recording()
-        if self._close_after_record:
-            self._close_after_record = False
-            QTimer.singleShot(0, self.close)
-
-    def _restore_tuner_after_recording(self):
-        was_visible = bool(getattr(self, "_rec_tuner_was_visible", False))
-        self._rec_tuner_was_visible = False
-        if not was_visible or self._close_after_record or self._tuner is None:
-            return
-        try:
-            self._tuner.show()
-            self._tuner.raise_()
-            self._tuner.activateWindow()
-            self._notify_rec_ui()
-        except Exception:
-            pass
-
-    def _push_rec_overlay(self):
-        """Render the lyric HUD to a transparent image for the encoder.
-
-        The HUD is a separate top-level window, so WGC window capture of the
-        main window cannot see it.  Rendering it to premultiplied BGRA and
-        compositing it in the encoder keeps Melora's lyrics in the recording
-        while the capture itself stays strictly window-only.
-        """
-        if (self._rec_state != "recording" or self._recorder is None
-                or self.hud is None):
-            return
-        try:
-            if not self.hud.isVisible():
-                self._recorder.clear_overlay()
-                return
-            import numpy as np
-            img = self.hud.grab().toImage().convertToFormat(
-                QImage.Format.Format_ARGB32_Premultiplied)
-            w, h = img.width(), img.height()
-            if w <= 0 or h <= 0:
-                return
-            ptr = img.constBits()
-            ptr.setsize(img.sizeInBytes())
-            stride = img.bytesPerLine() // 4
-            rgba = np.frombuffer(ptr, dtype=np.uint8).reshape(
-                h, stride, 4)[:, :w, :].copy()
-            main_w = max(1, int(self.width()))
-            main_h = max(1, int(self.height()))
-            rect = ((self.hud.x() - self.x()) / float(main_w),
-                    (self.hud.y() - self.y()) / float(main_h),
-                    float(self.hud.width()) / float(main_w),
-                    float(self.hud.height()) / float(main_h))
-            self._recorder.set_overlay(rgba, rect)
-        except Exception:
-            pass
-
-    def _rec_watchdog(self):
-        if self._rec_state != "recording" or self._recorder is None:
-            return
-        try:
-            ended = self._recorder.capture_ended()
-        except Exception:
-            ended = True
-        if ended:
-            self._stop_recording()
 
     # ---------------- tuner panel / persisted configuration ----------------
     def _save_config(self):
@@ -1278,11 +815,6 @@ class VizWindow(QMainWindow):
                 "low_power": bool(self._low_power),
                 "output_latency_ms": round(float(self._output_latency_ms), 2),
                 "lyric_sources": list(self._lyric_sources),
-                "record_dir": getattr(self, "_record_dir",
-                                      recorder.default_output_dir()),
-                "record_resolution": getattr(self, "_record_resolution",
-                                             "source"),
-                "record_audio": bool(getattr(self, "_record_audio", True)),
             }
             tmp = self._config_path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
@@ -1370,14 +902,7 @@ class VizWindow(QMainWindow):
                     on_output_latency=self._apply_output_latency,
                     on_check_updates=self._check_for_updates,
                     on_diagnostics=self._diagnostics_payload,
-                    on_open_data_dir=self._open_data_dir,
-                    on_record_dir=self._apply_record_dir,
-                    on_record_resolution=self._apply_record_resolution,
-                    on_record_audio=self._apply_record_audio,
-                    on_record_toggle=self._toggle_recording,
-                    on_record_open_dir=self._open_record_dir,
-                    on_record_default_dir=self._reset_record_dir,
-                    on_record_state=self._recording_ui_state)
+                    on_open_data_dir=self._open_data_dir)
                 try:
                     if self._update_result is not None:
                         self._tuner.set_update_result(self._update_result)
@@ -2540,7 +2065,7 @@ class VizWindow(QMainWindow):
                 self._nudge_offset(-0.25)
             elif k == Qt.Key.Key_L:
                 self._tap_sync()
-            elif k == Qt.Key.Key_R and not ctrl_alt:
+            elif k == Qt.Key.Key_R:
                 self._manual_retry()
             elif k == Qt.Key.Key_Y:
                 self._cycle_lyric_variant()
@@ -2637,17 +2162,6 @@ class VizWindow(QMainWindow):
         return True
 
     def closeEvent(self, event):
-        # Finish an active recording before tearing down the audio/capture
-        # threads.  The window closes itself again from the stop callback.
-        try:
-            if self._rec_state in ("starting", "recording", "stopping"):
-                self._close_after_record = True
-                if self._rec_state == "recording":
-                    self._stop_recording()
-                event.ignore()
-                return
-        except Exception:
-            pass
         try:
             if getattr(self, "_rescue_timer", None) is not None:
                 self._rescue_timer.stop()
@@ -2655,13 +2169,6 @@ class VizWindow(QMainWindow):
                 self._bg_timer.stop()
             if getattr(self, "_update_timer", None) is not None:
                 self._update_timer.stop()
-            if getattr(self, "_rec_watch_timer", None) is not None:
-                self._rec_watch_timer.stop()
-        except Exception:
-            pass
-        try:
-            if self._rec_indicator is not None:
-                self._rec_indicator.hide_indicator()
         except Exception:
             pass
         try:

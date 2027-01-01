@@ -1,6 +1,4 @@
 # -*- mode: python ; coding: utf-8 -*-
-import os
-
 from PyInstaller.utils.hooks import collect_all
 
 datas = []
@@ -12,7 +10,6 @@ hiddenimports = [
     'palette', 'lattice', 'spectrum', 'widgets', 'tuner',
     'layer_selfcheck', 'i18n', 'player_local',
     'native', 'native.melora_native',
-    'recorder', 'av', 'windows_capture',
     'pywinauto', 'pywinauto.controls.uiawrapper',
     'pywinauto.controls.uia_controls', 'comtypes',
     'comtypes.gen.UIAutomationClient',
@@ -28,22 +25,10 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    # Our hook-av.py collects only PyAV's compiled modules and its av.libs
-    # data. The contrib hook would also analyze PyAV's Cython *.py sources
-    # and pull in Cython, IPython, Matplotlib, Pandas, SQLAlchemy and their
-    # DLLs (roughly 220 MB of unrelated runtime).
-    hookspath=[os.path.join(SPECPATH, 'installer', 'hooks')],
+    hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    # windows-capture imports cv2 only for its optional save_image helper.
-    # recorder.py stubs it when frozen, keeping ~110 MB of OpenCV out of
-    # the installer.
-    excludes=[
-        'cv2', 'Cython', 'IPython', 'matplotlib', 'pandas', 'sqlalchemy',
-        'jedi', 'pygments', 'prompt_toolkit', 'traitlets', 'lxml',
-        'chardet', 'jinja2', 'fsspec', 'tqdm', 'bs4', 'OpenSSL',
-        'dateutil', 'pytz',
-    ],
+    excludes=[],
     noarchive=False,
     optimize=0,
 )
