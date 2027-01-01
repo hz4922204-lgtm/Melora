@@ -46,6 +46,12 @@ and `-GhCli` override the executable paths.
 writes forward-slash entries without directory entries, matching the previous
 releases.
 
+The v1.2.4 PyInstaller onedir bundle is 184.8 MB / 870 files — the
+recorder-free dependency set, matching v1.2.0 (v1.2.3 was 252.2 MB / 947
+files because it bundled `av`/FFmpeg and `windows-capture`). The v1.2.4
+installer is 52,229,442 bytes (SHA-256
+`84FF6AFF2DE6B137337A91785856E318A61E88D9B14CF941B50FEB5B026F7B47`).
+
 ## Behaviour
 
 - This is the recorder-free build: it does not bundle `av`/FFmpeg or
@@ -88,3 +94,27 @@ releases.
 - The installed `Melora.exe --gl` started with a visible 1280x720 window,
   stayed responsive, rendered the current track and exited cleanly;
   `melora_crash.log` stayed at 0 bytes.
+
+### v1.2.4 verification (2027-01-01)
+
+- `Melora-Setup.exe` (52,229,442 bytes, SHA-256
+  `84FF6AFF2DE6B137337A91785856E318A61E88D9B14CF941B50FEB5B026F7B47`)
+  installed silently over the existing v1.2.3 install with exit code 0.
+- Installed apps reports version 1.2.4; `Melora.exe` matches the final
+  frozen build (`18CEA5C01D0B84CEB421817AA7B5504044E4FBDE78F49C49CC58D80E148B07CB`,
+  8,518,579 bytes). The installed tree is 1,654 files / 218.5 MB (v1.2.3 was
+  1,709 / 288.2 MB) and contains no `recorder`, `windows_capture`, `av.libs`,
+  `ffmpeg` or `libx264` entries.
+- `viz_config.json`, `lyric_offsets.json` and `网易云API.txt` kept identical
+  SHA-256 hashes; all 795 pre-existing files under `lrc_cache\` were present
+  and unchanged immediately after installation. Running the installed app
+  then applied the existing `prune_cache` cap (240 cover files; 538 lyric
+  entries remained), clearing 17 older cover images.
+- The installed `Melora.exe --probe` reports `version: 1.2.4` and its `extra`
+  object has no `recording` entry. It started with a visible 1280x720 window,
+  rendered the current track and exited cleanly; the desktop shortcut
+  description was updated to `Melora 1.2.4` and launched successfully.
+- The source live smoke (`_audit/live_v124_check.py`, 6/6) verified that the
+  recorder module, API, hotkey and settings tab are gone, while the cover
+  source still follows the live NetEase session and the HUD artist matches
+  the player.

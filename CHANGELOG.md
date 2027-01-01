@@ -25,6 +25,15 @@
 - 录屏清理检查：`recorder.py`、`tests/test_recorder.py`、`installer/hooks/hook-av.py` 已删除；`main.py` / `tuner.py` / `diagnostics.py` / `requirements.txt` / `Melora.spec` / CI 中都没有 `recorder`、`record_*`、`Ctrl+Alt+R`、`REC`、`av`、`windows-capture` 引用；源代码窗口能正常启动、渲染当前歌曲并干净退出。
 - 封面对齐：9 项离线测试通过；此前对网易云 / QQ / 酷狗真实响应的验证结果保留（《Splendid Radiance》三套 41,167 / 6,436 / 8,352 字节，互不相同）；真实网易云会话的 `cover_source` 与 HUD 歌手对齐逻辑重新应用在 v1.2.0 的 `main.py` 上。
 
+### 发布、安装与 CI（2027-01-01）
+
+- 发布：`release.ps1 -Version 1.2.4 -NotesFile ...` 完成测试、构建、提交、打 tag、推送并创建 Release；GitHub Release v1.2.4 已发布并设为 Latest，5 个资产的大小与 SHA-256 与本地一致。提交：`ae69753`（移除录屏、保留封面修复）和 `9fd3d9c`（Release v1.2.4），tag `v1.2.4`。
+- 产物（回到录屏前的大小）：安装器 52,229,442 字节、SHA-256 `84FF6AFF2DE6B137337A91785856E318A61E88D9B14CF941B50FEB5B026F7B47`；免安装 zip 75,882,881 字节 / 870 文件、`173508FD0F71DE74CE38F09657B81E8C905400B80B0018DD445B0E85B33CE152`；源码 zip 4,092,599 字节、`A9491B8F4958617EDADB26887EB72CCBB8AAA1684C52AE3C02C3B944CFDDA3A7`；两个演示视频哈希不变。
+- 安装器实机验证：静默覆盖本机 v1.2.3，退出码 0；Installed apps 的 `DisplayVersion` 为 `1.2.4`；`viz_config.json`（`BD36E8B9…`）、`lyric_offsets.json`（`B7A47D8B…`）、`网易云API.txt`（`661AAD0C…`）哈希不变；安装后立即检查 795 个 `lrc_cache` 文件全部保留（缺失 0、内容变化 0）；安装的 `Melora.exe` 与最终冻结版一致（`18CEA5C01D0B84CEB421817AA7B5504044E4FBDE78F49C49CC58D80E148B07CB`，8,518,579 字节）。之后启动安装版时程序按既有的 `prune_cache` 策略把封面保留到 240 个（清理 17 个较旧封面；538 个歌词条目保留，现存 778 个缓存文件，原有文件 0 内容变化）。
+- 录屏清理验证：安装目录里没有 `recorder`、`windows_capture`、`av.libs`、`ffmpeg`、`libx264` 等残留（0 项）；安装目录 1,654 文件 / 218.5 MB，冻结目录 870 文件 / 184.8 MB（v1.2.3 为 947 文件 / 252.2 MB）；安装版 `Melora.exe --probe` 输出 `version=1.2.4`，`extra` 中没有 `recording`；安装版 README/CHANGELOG 为 v1.2.4，明确写了没有内置录屏；`melora_crash.log` 为 0 字节。
+- 桌面快捷方式：`C:\Users\31376\Desktop\Melora.lnk` → 安装版 `Melora.exe --gl`，说明已更新为 `Melora 1.2.4`；通过该快捷方式启动验证：进程路径为最新安装版、窗口正常响应、关闭干净。开始菜单快捷方式指向同一最新版。
+- CI：发布提交 `9fd3d9c` 的 `tests` run `53095654659` 为 success；本轮文档提交也会重新跑 CI。
+
 ### 还没做 / 已知限制
 
 - 没有内置录屏；需要录视频请用 OBS Studio、Xbox Game Bar 或其他专门的录制工具。

@@ -280,6 +280,7 @@ lrc_cache\            歌词条目 JSON 与 covers\ 封面文件
 | 更新检查与诊断 | v1.2.0 | 自动和手动检查都从 GitHub 取到当时的 `v1.1.1` 并判定已是最新（发布前）；设置 → 诊断 面板与 JSON 导出实测通过（`_audit/live_v112_check.py` / `live_v112_diagnostics.json`） |
 | 封面对齐 | v1.2.2 / v1.2.4 | 《Splendid Radiance》（Jasr / Mking）三套真实响应：网易云 41,167 字节 / `e7446e5daa2b`（白发动漫），QQ 音乐 6,436 / `d58e96fbcb17`、酷狗 8,352 / `7842bde2ab18`（深色人像），`preferred_source=None` 返回空；只查当前曲库，按曲库缓存隔离，清内存后仍分别取回；播放器标签 “Jasr / Mking” 不被歌词源 “Jasr” 覆盖；真实网易云会话 `cover_source=netease`、HUD 歌手与播放器一致。75 项离线测试含 9 项封面对齐。见 `_audit/live_v122_check.json` |
 | 内置录屏 | 已移除 | v1.2.1–v1.2.3 的内置录屏已撤回并从 v1.2.4 移除：v1.2.2 慢放/结尾冻结；v1.2.3 的真实 19 分钟 1080p 录制为 18.38 fps 变帧率（默认播放器按 30 fps 播成约 1.6 倍速）且没有音轨。v1.2.4 没有 `Ctrl+Alt+R`、录制设置页、`REC` 浮层或 `av`/`windows-capture` 依赖。需要录屏请用 OBS Studio、Xbox Game Bar 等成熟工具 |
+| 无录屏构建 | v1.2.4 | 75 项离线测试（含 9 项封面对齐）；真实窗口冒烟 6/6（启动 1280×720、无 `recorder.py`、无录屏开关/指示器/合成接口、设置页签无录屏、封面来源跟随网易云、HUD 歌手一致）；安装器静默覆盖 v1.2.3 退出码 0，`DisplayVersion` 1.2.4，配置/偏移/令牌哈希不变，795 个缓存文件安装后保留；安装目录无 `recorder`/`windows_capture`/`av.libs` 残留（1,654 文件 / 218.5 MB）；`--probe` 输出 1.2.4 且无 `recording` 字段；快捷方式说明 `Melora 1.2.4` 并启动验证；CI run `53095654659` 通过。见 `_audit/live_v124_check.json`、`_audit/release_v1.2.4_api.json` |
 
 ## 6. 实现参考
 
