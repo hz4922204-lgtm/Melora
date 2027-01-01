@@ -7,4 +7,4 @@ checks that they agree.
 """
 
 APP_NAME = "Melora"
-APP_VERSION = "1.2.3"
+APP_VERSION = "1.2.4"
